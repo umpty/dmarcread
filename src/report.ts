@@ -122,8 +122,8 @@ function finish(meta: Meta, rows: Row[]): Report {
     sp: get('sp'),
     np: get('np'),
     pct: get('pct'),
-    adkim: get('adkim', 'r'),
-    aspf: get('aspf', 'r'),
+    adkim: get('adkim'),
+    aspf: get('aspf'),
     testing: get('testing') || get('t'),
   };
   return {

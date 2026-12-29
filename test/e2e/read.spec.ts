@@ -52,9 +52,7 @@ test('a folder of reports gives an answer built from the senders, and each sende
   await expect(
     page.getByText('900 of 6,255 messages in these reports would be refused', { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText('2 senders with refused mail need your decision: yours or not'),
-  ).toBeVisible();
+  await expect(page.getByText('2 senders with refused mail need your decision')).toBeVisible();
   await expect(
     page.getByText(/^The reports run from .* 90 reports from 3 receivers/).first(),
   ).toBeVisible();
@@ -66,17 +64,24 @@ test('a folder of reports gives an answer built from the senders, and each sende
   await expect(notMine()).toBeChecked();
   await expect(notMine()).toBeFocused();
   await expect(
-    page.getByText(/900 of 6,255 messages .* 630 of them from senders you ticked as not yours/),
+    page.getByText(/900 of 6,255 messages .* 630 of them from senders you decided about/),
   ).toBeVisible();
   await expect(page.getByText(/^Ready/)).toHaveCount(0);
   await page.getByRole('radio', { name: 'Not mine: 203.0.113.0/24, unknown' }).check();
-  for (const label of await page.locator('[data-part="rare"] input').all()) {
-    await label.check();
+  for (const box of await page.locator('[data-part="rare"] input').all()) {
+    await box.focus();
+    await page.keyboard.press('Space');
+    await expect(box).toBeChecked();
+    await expect(box).toBeFocused();
   }
+  const period = page.getByRole('button', { name: 'Last 30 days' });
+  await period.focus();
+  await page.keyboard.press('Enter');
+  await expect(period).toBeFocused();
   await expect(
     page.getByText('Ready for p=reject, if the 2 senders you ticked are not yours'),
   ).toBeVisible();
-  await page.getByRole('radio', { name: 'Mine: provider.test', exact: true }).check();
+  await page.getByRole('radio', { name: 'Still to do: provider.test' }).check();
   await expect(page.getByText('1 sender of yours would be refused: repair it first')).toBeVisible();
 });
 
@@ -130,7 +135,7 @@ test('text from a stranger is shown as text and made visible', async ({ page }) 
   await page.goto('');
   await page.locator('#files').setInputFiles([join(folder, 'a.xml'), join(folder, 'b.xml')]);
   await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
-  await page.locator('summary', { hasText: /^Reports$/ }).click();
+  await page.locator('summary', { hasText: /^Evidence$/ }).click();
   await expect(page.getByRole('cell', { name: /gnp/ }).first()).toContainText('<U+202E>gnp<img');
   expect(await page.locator('img[src="x"], script:not([src])').count()).toBe(0);
   expect(await page.title()).toBe('dmarcread');
@@ -149,7 +154,7 @@ test('a table is saved as CSV, and nothing in it runs as a formula', async ({ pa
   );
   await page.goto('');
   await page.locator('#files').setInputFiles(join(folder, 'a.xml'));
-  await page.locator('summary', { hasText: 'Records' }).click();
+  await page.locator('summary', { hasText: /^Evidence$/ }).click();
   const region = page.getByRole('region', { name: 'Records' });
   const download = page.waitForEvent('download');
   await region.locator('xpath=ancestor::div[1]').getByRole('button', { name: 'Save CSV' }).click();
@@ -248,8 +253,7 @@ test('the result is accessible and fits a narrow screen', async ({ page }) => {
   await page.goto('');
   await page.locator('#folder').setInputFiles(join(folder, 'reports'));
   await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
-  await page.locator('summary', { hasText: 'Days' }).click();
-  await page.locator('summary', { hasText: 'Addresses' }).click();
+  await page.locator('summary', { hasText: /^Evidence$/ }).click();
   await expectAccessible(page);
   await expectFits(page);
 });

@@ -41,7 +41,7 @@ None of them takes a folder as it is, with zip files, gzip files and mails, and 
 
 ## Scope
 
-- A folder or files: `.xml`, `.xml.gz`, `.zip`, mails (`.eml`), by their first bytes, nested up to three levels, zip inside zip not opened.
+- A folder or files: `.xml`, `.xml.gz`, `.zip`, mails (`.eml`), by their first bytes, nested up to six levels, zip inside zip not opened.
 - Both XML formats: RFC 7489 and the older drafts, and RFC 9990 with its name space.
 - Per domain: the answer, the senders, the days, the addresses, the records, the reports and the files, and CSV of each table.
 - Doubles by organisation, report id and domain.

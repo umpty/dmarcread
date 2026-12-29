@@ -8,6 +8,7 @@ const needs = {
   receivers: 2,
   age: 14,
   gapDays: 3,
+  bundle: 50,
 };
 
 export const rareMail = [
@@ -18,10 +19,9 @@ export const rareMail = [
 ];
 
 const day = 86400;
-const cleanDays = 14;
 const tolerance = 3600;
 
-export type Choice = 'mine' | 'notMine';
+export type Choice = 'repaired' | 'notMine' | 'todo';
 
 export type Choices = {
   readonly decided: Map<string, Choice>;
@@ -37,11 +37,17 @@ type Step = { readonly text: string; readonly action: string };
 
 export type SenderView = {
   readonly group: Group;
-  readonly kind: 'passes' | 'repaired' | 'refused';
+  readonly members: readonly Group[];
+  readonly kind: 'passes' | 'refused';
   readonly refused: number;
+  readonly inPeriod: number;
+  readonly outside: number;
   readonly share: string;
   readonly text: string;
   readonly action: string;
+  readonly stream: string;
+  readonly dates: string;
+  readonly proposed: string;
   readonly strong: string;
   readonly choice: Choice | undefined;
   readonly sure: boolean;
@@ -53,9 +59,10 @@ export type Answer = {
   readonly title: string;
   readonly line: string;
   readonly covered: string;
+  readonly runs: string;
   readonly steps: readonly Step[];
   readonly senders: readonly SenderView[];
-  readonly doubts: readonly string[];
+  readonly doubts: readonly Step[];
   readonly notes: readonly string[];
   readonly refused: number;
   readonly ticked: number;
@@ -67,7 +74,7 @@ function dayText(index: number): string {
 
 function share(part: number, whole: number): string {
   if (whole === 0) {
-    return '0 %';
+    return '';
   }
   const value = Math.round((part / whole) * 1000) / 10;
   return `${part === whole ? 100 : Math.min(99.9, Math.max(0.1, value))} %`;
@@ -89,39 +96,96 @@ function strongWhy(group: Group): string {
   return '';
 }
 
+function streamOf(group: Group): string {
+  const part = (label: string, list: readonly string[]) =>
+    list.length > 0 ? [`${label} ${list.join(', ')}`] : [];
+  return [
+    ...part('From', group.fromDomains),
+    ...part('signed by', group.signers),
+    ...part('envelope', group.envelopes),
+  ].join('; ');
+}
+
 function describe(group: Group, facts: Facts): { text: string; action: string } {
-  const from = group.fromDomains.length > 0 ? ` In the From: ${group.fromDomains.join(', ')}.` : '';
+  const from = group.fromDomains.filter((item) => item !== facts.domain);
+  const where = from.length > 0 ? ` In the From: ${from.join(', ')}.` : '';
   const strict =
     facts.adkim === 's' || facts.aspf === 's'
       ? ' Your record asks for an exact match (strict alignment).'
       : '';
   if (group.inside) {
     return {
-      text: `The names match your domain and receivers still counted it as not aligned.${from}${strict}`,
+      text: `The names match your domain and receivers still counted it as not aligned.${where}${strict}`,
       action: 'Check the From domain and the alignment setting (adkim, aspf) in your DMARC record.',
     };
   }
   if (group.identity === 'none') {
+    const shown = group.addressList.slice(0, 4).join(', ');
     return {
-      text: `Nothing passes for mail from ${group.topAddresses.join(', ')}${group.addresses > group.topAddresses.length ? ` and ${group.addresses - group.topAddresses.length} more addresses` : ''}.${from}`,
+      text: `Nothing passes for mail from ${shown}${group.addresses > 4 ? ` and ${group.addresses - 4} more addresses` : ''}.${where}`,
       action:
         'If one of these addresses is a server or program of yours, publish SPF or DKIM for it. If not, it is somebody else and will be refused, which is what you want.',
     };
   }
   if (group.ownFailed && group.identity === 'spf') {
+    if (group.receivers >= 2 && group.addresses >= 3) {
+      return {
+        text: `Probably a mailing list or forwarder: your own signature is on the mail from several addresses and failed on the way, and SPF passes for ${group.sender}.${where}`,
+        action:
+          'Under p=reject such mail is refused, and you cannot repair it. Decide whether you can live with that.',
+      };
+    }
     return {
-      text: `Probably a mailing list or forwarder: your own signature is on the mail and failed, and SPF passes for ${group.sender}.${from}`,
+      text: `Your own signature is on this mail and failed, and SPF passes for ${group.sender}.${where}`,
       action:
-        'Under p=reject such mail is refused, and you cannot repair it. Decide whether you can live with that.',
+        'If this is your newsletter or program: check its DKIM record, the key and the selector. If it is a mailing list or forwarder: you cannot repair it, and p=reject refuses it.',
     };
   }
   const how =
     group.identity === 'dkim' ? `signed as ${group.sender}` : `passes SPF as ${group.sender}`;
   return {
-    text: `Mail ${how}, not as ${facts.domain}.${from}`,
+    text: `Mail ${how}, not as ${facts.domain}.${where}`,
     action: `If it is your service, let it sign with ${facts.domain}. If it is a mailing list or forwarder, p=reject refuses it. If it is somebody else, refusing is what you want.`,
   };
 }
+
+function bundle(members: readonly Group[]): Group {
+  const sum = (pick: (group: Group) => number) =>
+    members.reduce((total, group) => total + pick(group), 0);
+  const union = (pick: (group: Group) => readonly string[]) => [...new Set(members.flatMap(pick))];
+  return {
+    sender: `${members.length} networks that never pass`,
+    identity: 'none',
+    messages: sum((group) => group.messages),
+    aligned: 0,
+    explained: sum((group) => group.explained),
+    failing: sum((group) => group.failing),
+    outside: sum((group) => group.outside),
+    local: sum((group) => group.local),
+    odd: 0,
+    days: members.reduce((most, group) => Math.max(most, group.days), 0),
+    failingDays: members.reduce((most, group) => Math.max(most, group.failingDays), 0),
+    firstFailingDay: members.reduce(
+      (least, group) => Math.min(least, group.firstFailingDay || Number.POSITIVE_INFINITY),
+      Number.POSITIVE_INFINITY,
+    ),
+    lastFailingDay: members.reduce((most, group) => Math.max(most, group.lastFailingDay), 0),
+    addresses: sum((group) => group.addresses),
+    addressList: members.flatMap((group) => group.addressList).slice(0, 50),
+    fromDomains: union((group) => group.fromDomains).slice(0, 3),
+    signers: [],
+    envelopes: union((group) => group.envelopes).slice(0, 3),
+    receivers: members.reduce((most, group) => Math.max(most, group.receivers), 0),
+    alignedEver: false,
+    ownFailed: false,
+    addressAligned: false,
+    inside: false,
+  };
+}
+
+const noMembers: readonly Group[] = [];
+
+const refusedOf = (group: Group) => group.failing + group.explained + group.outside;
 
 /** The answer for one domain. `now` is in seconds and `unread` holds the names of the files that should hold reports and could not be read. */
 export function decide(
@@ -131,51 +195,65 @@ export function decide(
   choices: Choices = newChoices(),
 ): Answer {
   const steps: Step[] = [];
-  const endDay = Math.floor((facts.end - 1) / day);
-  const longer = facts.droppedMode === 0 && facts.available > Math.ceil(facts.span / day) + 1;
-  const covered = `The reports run from ${period(facts.begin, facts.end)}: ${plural(facts.reports.length, 'report')} from ${plural(facts.receivers.length, 'receiver')} (${facts.receivers
+  const longer =
+    facts.droppedMode === 0 &&
+    facts.window !== 0 &&
+    facts.available > Math.ceil(facts.span / day) + 1;
+  const runs = `The reports run from ${period(facts.begin, facts.end)}`;
+  const covered = `${runs}: ${plural(facts.reports.length, 'report')} from ${plural(facts.receivers.length, 'receiver')} (${facts.receivers
     .slice(0, 5)
     .map((receiver) => receiver.org)
     .join(
       ', ',
     )}${facts.receivers.length > 5 ? ' and more' : ''}), ${plural(facts.messages, 'message')}`;
-  if (facts.span + 3600 < needs.days * day) {
+  const spanDays = Math.max(1, Math.round(facts.span / day));
+  const passing = facts.aligned;
+  const enough =
+    passing >= needs.messages ||
+    (facts.span >= needs.longDays * day && passing >= needs.longMessages);
+  if (facts.span + tolerance < needs.days * day) {
     steps.push({
       text: `The reports cover ${length(facts.span)} and ${needs.days} days are the least`,
       action: longer
-        ? 'Choose a longer period above.'
-        : facts.droppedMode > 0
-          ? `Alignment changed on ${dayText(Math.floor(facts.modeSince / day))}: save the reports until 14 days have passed since then, and read the folder again.`
-          : `Save the report mails of ${Math.max(1, Math.round(needs.days - facts.span / day))} more days into the folder and read it again.`,
+        ? 'Choose a longer period with the buttons under the answer.'
+        : `Save the report mails of ${Math.max(1, Math.round(needs.days - facts.span / day))} more days into the folder and read it again.`,
     });
   }
-  const long = facts.gaps.filter((gap) => gap.to - gap.from > needs.gapDays * day + tolerance);
-  const gapTotal = facts.gaps.reduce((sum, gap) => sum + gap.to - gap.from, 0);
-  if (long.length > 0 || (facts.span > 0 && gapTotal * 4 > facts.span)) {
-    const worst = [...facts.gaps].sort((a, b) => b.to - b.from - (a.to - a.from))[0];
+  if (enough) {
+    const allowed = Math.max(needs.gapDays * day, 2 * (facts.span / Math.max(1, facts.reportDays)));
+    const long = facts.gaps.filter((gap) => gap.to - gap.from > allowed + tolerance);
+    if (long.length > 0) {
+      const worst = [...long].sort((a, b) => b.to - b.from - (a.to - a.from))[0];
+      steps.push({
+        text: `${plural(long.length, 'stretch')} of more than ${Math.round(allowed / day)} days without any report${worst === undefined ? '' : `, the longest ${length(worst.to - worst.from)} after ${period(worst.from - 1, worst.from)}`}`,
+        action:
+          'If your domain sent no mail then, nothing is missing: choose a period that starts after it. If reports are missing, add them to the folder.',
+      });
+    }
+    const regular = facts.receivers.filter(
+      (receiver) => receiver.reportDays * 2 >= facts.reportDays,
+    ).length;
+    if (regular < needs.receivers) {
+      steps.push({
+        text: `${plural(regular, 'receiver')} reported on at least half of the days with reports and ${needs.receivers} are needed`,
+        action:
+          'Reports of other receivers (Microsoft, Yahoo, small providers) come to the same mailbox: save those too.',
+      });
+    }
+  } else {
+    const rate = passing / spanDays;
+    const days = rate > 0 ? Math.ceil((needs.messages - passing) / rate) : 0;
     steps.push({
-      text: `${plural(facts.gaps.length, 'gap')} without any report${worst === undefined ? '' : `, the longest ${length(worst.to - worst.from)} after ${period(worst.from - 1, worst.from)}`}`,
+      text:
+        passing === 0
+          ? 'Not one message of yours passes in these reports'
+          : `Only ${plural(passing, 'message')} of yours pass in ${length(facts.span)}: too few to see every sender`,
       action:
-        'Add the reports of those days to the folder, or choose a period that starts after the gap.',
-    });
-  }
-  const enough =
-    facts.messages >= needs.messages ||
-    (facts.span >= needs.longDays * day && facts.messages >= needs.longMessages);
-  if (!enough) {
-    steps.push({
-      text: `Only ${plural(facts.messages, 'message')} in ${length(facts.span)}: too few to see every sender`,
-      action: longer
-        ? 'Choose a longer period above.'
-        : 'Save more weeks of reports. If everything in them passes, send yourself a mail from each program you use, and start with p=quarantine.',
-    });
-  }
-  const regular = facts.receivers.filter((receiver) => receiver.covered * 2 >= facts.span).length;
-  if (regular < needs.receivers) {
-    steps.push({
-      text: `${plural(regular, 'receiver')} reported on at least half of the period and ${needs.receivers} are needed`,
-      action:
-        'Reports of other receivers (Microsoft, Yahoo, small providers) come to the same mailbox: save those too.',
+        (longer ? 'Choose a longer period with the buttons under the answer. ' : '') +
+        (passing > 0
+          ? `More reports will not come faster: at this rate ${needs.messages} messages take about ${days} more days, until about ${dayText(Math.floor(facts.end / day) + days)}. `
+          : '') +
+        'Or send a test mail from each program you use now, use p=quarantine for a month, and read the reports of that month.',
     });
   }
   if (unread.length > 0) {
@@ -191,98 +269,122 @@ export function decide(
     });
   }
 
-  const senders: SenderView[] = facts.groups.map((group) => {
-    const refused = group.failing + group.explained;
+  const refusing = facts.groups.filter((group) => refusedOf(group) > 0);
+  const small = refusing.filter(
+    (group) =>
+      group.identity === 'none' && strongWhy(group) === '' && refusedOf(group) <= needs.bundle,
+  );
+  const bundled = small.length >= 3 ? small : [];
+  const rows: { group: Group; members: readonly Group[] }[] = [
+    ...facts.groups
+      .filter((group) => refusedOf(group) === 0 || !bundled.includes(group))
+      .map((group) => ({ group, members: noMembers })),
+    ...(bundled.length > 0 ? [{ group: bundle(bundled), members: bundled }] : []),
+  ];
+  const senders: SenderView[] = rows.map(({ group, members }) => {
+    const refused = refusedOf(group);
     const strong = strongWhy(group);
     const choice = choices.decided.get(group.sender);
     const sure = choices.sure.has(group.sender);
-    if (refused === 0) {
-      return {
-        group,
-        kind: 'passes',
-        refused,
-        share: '',
-        text: '',
-        action: '',
-        strong,
-        choice,
-        sure,
-        open: false,
-      };
-    }
-    const clean = endDay - group.lastFailingDay;
-    if ((group.alignedEver || group.fixed) && clean >= cleanDays) {
-      return {
-        group,
-        kind: 'repaired',
-        refused,
-        share: share(refused, group.messages),
-        text: `Last failed on ${dayText(group.lastFailingDay)}, ${clean} days clean since.`,
-        action: '',
-        strong,
-        choice,
-        sure,
-        open: false,
-      };
-    }
-    const words = describe(group, facts);
-    return {
+    const blank = {
       group,
-      kind: 'refused',
+      members,
       refused,
-      share: share(refused, group.messages),
-      ...words,
+      inPeriod: group.failing + group.explained,
+      outside: group.outside,
+      share: '',
+      text: '',
+      action: '',
+      stream: '',
+      dates: '',
+      proposed: '',
       strong,
       choice,
       sure,
+    };
+    if (refused === 0) {
+      return { ...blank, kind: 'passes', open: false };
+    }
+    const words =
+      members.length > 0
+        ? {
+            text: `Nothing passes for mail from these ${members.length} networks, and each sends little (at most ${needs.bundle} messages). One decision covers all ${group.addresses} addresses, listed below.`,
+            action:
+              'If one of these addresses is a server or program of yours, publish SPF or DKIM for it. If none of them is yours they are somebody else, and will be refused, which is what you want.',
+          }
+        : describe(group, facts);
+    return {
+      ...blank,
+      ...words,
+      kind: 'refused',
+      share: share(group.failing + group.explained, group.messages),
+      stream: streamOf(group),
+      dates: `${dayText(group.firstFailingDay)} to ${dayText(group.lastFailingDay)}`,
+      proposed: dayText(group.lastFailingDay + 1),
       open: choice === undefined || (choice === 'notMine' && strong !== '' && !sure),
     };
   });
-  const refusedViews = senders.filter((view) => view.kind !== 'passes');
-  const refused = refusedViews.reduce((sum, view) => sum + view.refused, 0);
-  const tickedViews = refusedViews.filter((view) => view.choice === 'notMine' && !view.open);
-  const ticked = tickedViews.reduce((sum, view) => sum + view.refused, 0);
-  const open = senders.filter((view) => view.kind === 'refused' && view.open);
-  const mine = senders.filter((view) => view.kind === 'refused' && view.choice === 'mine');
+  const refusedViews = senders.filter((view) => view.kind === 'refused');
+  const refusedIn = refusedViews.reduce((sum, view) => sum + view.inPeriod, 0);
+  const outside = refusedViews.reduce((sum, view) => sum + view.outside, 0);
+  const decidedViews = refusedViews.filter((view) => !view.open && view.choice !== 'todo');
+  const ticked = decidedViews.reduce((sum, view) => sum + view.inPeriod, 0);
+  const open = refusedViews.filter((view) => view.open);
+  const todo = refusedViews.filter((view) => view.choice === 'todo');
   const rareLeft = rareMail.length - choices.rare.size;
 
-  const doubts: string[] = [];
+  const doubts: Step[] = [];
   if (facts.conflicts.length > 0) {
-    doubts.push(
-      `${plural(facts.conflicts.length, 'report')} share${facts.conflicts.length === 1 ? 's' : ''} an id with another report and hold other contents, and each counts as a report of its own: ${facts.conflicts.slice(0, 3).join(', ')}`,
-    );
+    doubts.push({
+      text: `${plural(facts.conflicts.length, 'report')} share${facts.conflicts.length === 1 ? 's' : ''} an id with another report and hold other contents, and each counts as a report of its own: ${facts.conflicts.slice(0, 3).join(', ')}`,
+      action:
+        'Open the files named. If one of them is a copy that is not from the receiver, remove it from the folder and read again.',
+    });
   }
   if (facts.localMessages > 0) {
-    doubts.push(
-      `Receivers named a local policy for ${plural(facts.localMessages, 'message')}: that says only that they did not follow your policy, not that others will accept the mail`,
-    );
+    doubts.push({
+      text: `Receivers named a local policy for ${plural(facts.localMessages, 'message')}: that says only that they did not follow your policy, not that others will accept the mail`,
+      action:
+        'You cannot know what those receivers do under p=reject. Use p=quarantine for a month first and read the reports of that month.',
+    });
   }
+  const oddNames = facts.groups.filter((group) => group.odd > 0).map((group) => group.sender);
   if (facts.oddMessages > 0) {
-    doubts.push(
-      `For ${plural(facts.oddMessages, 'message')} a receiver says aligned while no signature or SPF result is for ${facts.domain}`,
-    );
+    doubts.push({
+      text: `For ${plural(facts.oddMessages, 'message')} a receiver says aligned while no signature or SPF result is for ${facts.domain}${oddNames.length > 0 ? `: ${oddNames.slice(0, 3).join(', ')}` : ''}`,
+      action:
+        'Do not rely on that pass. Look at the senders named, and make them sign with your domain.',
+    });
   }
   if (facts.policyChanged) {
-    doubts.push('The policy changed during the period, the newest is shown');
+    doubts.push({
+      text: 'The policy changed during the period, the newest is shown',
+      action: 'Look up the record as it is published today and compare it with the line above.',
+    });
   }
   if (facts.droppedMode > 0) {
-    doubts.push(
-      `Alignment changed on ${dayText(Math.floor(facts.modeSince / day))}: ${plural(facts.droppedMode, 'report')} under the old setting are left out`,
-    );
-  }
-  if (facts.droppedOld > 0) {
-    doubts.push(`${plural(facts.droppedOld, 'older report')} are outside the chosen period`);
+    doubts.push({
+      text: `${plural(facts.droppedMode, 'report')} state another alignment than most receivers, and do not count in the figure. Their failing senders stand in the list`,
+      action: 'Look up your record: the alignment fields adkim and aspf say which one is right.',
+    });
   }
   if (facts.longPeriods > 0) {
-    doubts.push(
-      `${plural(facts.longPeriods, 'report')} cover more than two days, so they do not count as time covered`,
-    );
+    doubts.push({
+      text: `${plural(facts.longPeriods, 'report')} cover more than two days, so they do not count as time covered`,
+      action: 'Ask the receiver for daily reports, or leave it out.',
+    });
   }
   if (facts.emptyPeriods > 0) {
-    doubts.push(`${plural(facts.emptyPeriods, 'report')} state a period of no length`);
+    doubts.push({
+      text: `${plural(facts.emptyPeriods, 'report')} state a period of no length`,
+      action: 'They add nothing to the time covered. Wait for the reports of other days.',
+    });
   }
   if (facts.testing === 'y') {
-    doubts.push('The record is in testing mode (t=y)');
+    doubts.push({
+      text: 'The record is in testing mode (t=y)',
+      action: 'Receivers treat reject as quarantine until you remove t=y.',
+    });
   }
 
   const notes: string[] = [];
@@ -304,24 +406,44 @@ export function decide(
   let title: string;
   if (steps.length > 0) {
     state = 'evidence';
-    title = `${already}Not enough evidence yet: ${steps[0]?.text ?? ''}`;
+    title = `${already}Not enough evidence yet`;
   } else if (open.length > 0) {
     state = 'decide';
-    title = `${already}${plural(open.length, 'sender')} with refused mail ${open.length === 1 ? 'needs' : 'need'} your decision: yours or not`;
-  } else if (mine.length > 0) {
+    title = `${already}${plural(open.length, 'sender')} with refused mail ${open.length === 1 ? 'needs' : 'need'} your decision`;
+  } else if (todo.length > 0) {
     state = 'repair';
-    title = `${already}${plural(mine.length, 'sender')} of yours would be refused: repair ${mine.length === 1 ? 'it' : 'them'} first`;
+    title = `${already}${plural(todo.length, 'sender')} of yours would be refused: repair ${todo.length === 1 ? 'it' : 'them'} first`;
   } else if (rareLeft > 0) {
     state = 'rare';
     title = `${already}One question left: mail that is sent rarely`;
   } else {
     state = 'ready';
-    const qualifier =
-      tickedViews.length > 0
-        ? `, if the ${plural(tickedViews.length, 'sender')} you ticked ${tickedViews.length === 1 ? 'is' : 'are'} not yours`
-        : ', as far as these reports show';
-    title = `${already}Ready for p=reject${qualifier}${doubts.length > 0 ? `, with ${plural(doubts.length, 'doubt')}` : ''}`;
+    const repaired = decidedViews.filter((view) => view.choice === 'repaired').length;
+    const notMine = decidedViews.filter((view) => view.choice === 'notMine').length;
+    const pieces = [
+      ...(repaired > 0
+        ? [
+            `the ${plural(repaired, 'sender')} you marked as repaired ${repaired === 1 ? 'is' : 'are'} repaired`,
+          ]
+        : []),
+      ...(notMine > 0
+        ? [`the ${plural(notMine, 'sender')} you ticked ${notMine === 1 ? 'is' : 'are'} not yours`]
+        : []),
+    ];
+    title = `${already}Ready for p=reject${pieces.length > 0 ? `, if ${pieces.join(' and ')}` : ', as far as these reports show'}${doubts.length > 0 ? `, with ${plural(doubts.length, 'doubt')}` : ''}`;
   }
-  const line = `${refused.toLocaleString('en')} of ${facts.messages.toLocaleString('en')} messages in these reports would be refused${ticked > 0 ? `, ${ticked.toLocaleString('en')} of them from senders you ticked as not yours` : ''}`;
-  return { state, title, line, covered, steps, senders, doubts, notes, refused, ticked };
+  const line = `${refusedIn.toLocaleString('en')} of ${facts.messages.toLocaleString('en')} messages in these reports would be refused${ticked > 0 ? `, ${ticked.toLocaleString('en')} of them from senders you decided about` : ''}${outside > 0 ? `, and ${outside.toLocaleString('en')} more outside this period` : ''}`;
+  return {
+    state,
+    title,
+    line,
+    covered,
+    runs,
+    steps,
+    senders,
+    doubts,
+    notes,
+    refused: refusedIn,
+    ticked,
+  };
 }

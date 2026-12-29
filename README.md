@@ -18,22 +18,20 @@ Save the report mails of the last month or two into one folder, the attachments 
 
 ```
 example.com
+2 senders with refused mail need your decision
 720 of 4,788 messages in these reports would be refused
-2 senders with refused mail need your decision: yours or not
 The reports run from 1 to 24 November 2026: 72 reports from 3 receivers, 4,788 messages
 
-provider.test    504 messages, 100 % of its mail would be refused
+provider.test    504 messages in the period, 504 would be refused (100 %)
+  From 2026-11-01 to 2026-11-24. From example.com; signed by provider.test; envelope example.com
   Mail signed as provider.test, not as example.com.
   If it is your service, let it sign with example.com. If it is a mailing list or forwarder, p=reject refuses it. If it is somebody else, refusing is what you want.
-  Is provider.test yours?  ( ) Mine  ( ) Not mine
+  Is provider.test yours?  ( ) Repaired, from 2026-11-25  ( ) Not mine  ( ) Still to do
 
-203.0.113.0/24, unknown    216 messages, 100 % of its mail would be refused
-  Nothing passes for mail from 203.0.113.12 (27) and 9 more addresses.
-  ...
-mail.example.com    3,708 messages. Passes.
+mail.example.com    3,708 messages in the period, passes
 ```
 
-The first line always says how many messages in the reports would be refused under p=reject. Under it the page says what is missing, as one question at a time. For every sender with refused mail you answer "Mine" or "Not mine". Under it come the questions about mail that is sent rarely, the tables per day, per address, the records as reported, the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
+The question is the heading of the page and the answer follows it. Every sender with refused mail in all the reports that were loaded stands in the list, with the number, the first and last date and the stream (From domain, signing domain, envelope domain). You decide for each: "Repaired" (the page proposes the day after the last failure), "Not mine" or "Still to do". The page never concludes by itself that a sender is repaired. Many small networks that never pass and send little are one decision, with the list of addresses to see. Under the senders come the questions about mail that is sent rarely, the doubts with a step each, and one section "Evidence" with the tables per day, per address, the records as reported and the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
 
 ### What it says
 
@@ -41,19 +39,21 @@ The answer is built from the senders and is one of these:
 
 | Answer | Means |
 |---|---|
-| Not enough evidence yet | The reports are not enough. Every reason ends in one step: choose a longer period, add reports of some days, repair a file, send yourself a test mail |
-| Senders need your decision | Some sender has refused mail and you have not said whether it is yours |
-| Senders of yours would be refused | You said so. Repair them first |
+| Not enough evidence yet | The reports are not enough. Every reason ends in one step: choose a longer period, add reports, repair a file, or for a very small domain how long to go on and what test mail to send |
+| Senders need your decision | Some sender has refused mail and you have not decided about it |
+| Senders of yours would be refused | You said "Still to do". Repair them first |
 | One question left | The list of mail that is sent rarely is not ticked |
-| Ready for p=reject, if the senders you ticked are not yours | Everything is answered. The answer names how many senders you ticked, and the first line still counts their mail |
+| Ready for p=reject, if the senders you marked are repaired or not yours | Everything is decided. The answer names how many senders you marked, and the first line still counts their mail |
 
 It never says a plain "ready". A sender that is under your own domain, has some mail that passes, sends from an address that also has mail that passes, or carries a failed signature of your domain, asks a second time before "Not mine" counts.
 
-The minimum evidence is: 14 days of reports without a gap of more than three days (receivers send nothing for days without mail), 100 messages (30 when the reports cover 60 days), two receivers that reported on at least half of the period, no unread file, and a newest report of at most 14 days old. The period is the last 30 days of the reports by default, so an old file or a sender that was repaired since does not block. Choose 14, 30, 60, 90 days or all reports.
+The period only chooses what is counted in the figure. It is the last 30 days of the reports by default, and you can choose 14, 60, 90 days or all reports. A sender that fails outside the period stays in the list and is marked with its dates, and the first line says how many messages are outside.
+
+The minimum evidence is: 14 days of reports, 100 messages of yours that pass (30 when the reports cover 60 days), two receivers that reported on at least half of the days that have reports, no stretch without any report longer than three days or twice the usual distance between reports (receivers send nothing for days without mail, so weekends and a holiday are no gap), no unread file, and a newest report of at most 14 days old.
 
 Fourteen days do not show mail that is sent monthly or yearly. The page asks you to think of invoices, newsletters, yearly mail and programs of others that send as you, and says from when to when the reports run. A yes needs all four ticked.
 
-Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is counted apart but is still mail that p=reject refuses. `local_policy` is failing mail. A report with the same id as another but other contents counts as a report of its own and is named, and the answer says it has doubts. When alignment became stricter during the period, only the reports under the present setting count. `pct` below 100 and `sp` are named in the answer.
+Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is counted apart but is still mail that p=reject refuses. `local_policy` is failing mail. A report with the same id as another but other contents counts as a report of its own and is named in the doubts. An alignment field that a report does not state says nothing: reports are left out of the figure only when most receivers state another alignment, and their failing senders stay in the list. A report dated more than two days ahead is refused by name. `pct` below 100 and `sp` are named in the answer.
 
 ### What it cannot know
 

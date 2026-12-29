@@ -23,13 +23,14 @@ type SetSpec = {
   readonly p?: string;
   readonly sp?: string;
   readonly pct?: number;
-  readonly adkim?: string;
-  readonly aspf?: string;
+  readonly adkim?: string | null;
+  readonly aspf?: string | null;
   readonly rows: readonly SetRow[];
   readonly v2?: boolean;
 };
 type MonthOptions = {
   readonly days?: number;
+  readonly from?: number;
   readonly orgs?: readonly string[];
   readonly skip?: (day: number, org: string) => boolean;
   readonly base?: readonly SetRow[];
@@ -63,7 +64,7 @@ function xml({
   v2,
 }: SetSpec): string {
   return (
-    `<?xml version="1.0" encoding="UTF-8"?>\n<feedback${v2 ? ' xmlns="urn:ietf:params:xml:ns:dmarc-2.0"' : ''}>${el('version', '1.0')}<report_metadata>${el('org_name', org)}${el('email', `noreply@${org.replace(/[^a-z.]/gi, '')}`)}${el('report_id', id)}<date_range>${el('begin', begin)}${el('end', end)}</date_range></report_metadata><policy_published>${el('domain', dom)}${el('adkim', adkim)}${el('aspf', aspf)}${el('p', p)}${el('sp', sp)}${v2 ? '' : el('pct', pct)}</policy_published>` +
+    `<?xml version="1.0" encoding="UTF-8"?>\n<feedback${v2 ? ' xmlns="urn:ietf:params:xml:ns:dmarc-2.0"' : ''}>${el('version', '1.0')}<report_metadata>${el('org_name', org)}${el('email', `noreply@${org.replace(/[^a-z.]/gi, '')}`)}${el('report_id', id)}<date_range>${el('begin', begin)}${el('end', end)}</date_range></report_metadata><policy_published>${el('domain', dom)}${el('adkim', adkim ?? undefined)}${el('aspf', aspf ?? undefined)}${el('p', p)}${el('sp', sp)}${v2 ? '' : el('pct', pct)}</policy_published>` +
     rows
       .map(
         (r: SetRow) =>
@@ -91,7 +92,7 @@ function month(
   o: MonthOptions = {},
 ): Pair[] {
   const out: Pair[] = [];
-  for (let d = 0; d < (o.days ?? 30); d++)
+  for (let d = o.from ?? 0; d < (o.days ?? 30); d++)
     for (const org of o.orgs ?? orgs) {
       if (o.skip?.(d, org)) continue;
       const rows = [...(o.base ?? [own(), news()]), ...extra(d, org)];
@@ -103,6 +104,147 @@ function month(
     }
   return out;
 }
+const dual = (n: number): SetRow =>
+  row('203.0.113.20', n, 'pass', 'fail', {
+    dkim: [
+      ['newsletter.test', 'pass'],
+      ['example.com', 'pass'],
+    ],
+    spf: [['newsletter.test', 'pass']],
+  });
+const net = (i: number) => `100.${64 + (i % 60)}.${(i * 7) % 250}.${((i * 13) % 250) + 1}`;
+const forged = (n: number) => Array.from({ length: n }, (_, i) => i);
+const second: Record<string, Pair[]> = {
+  'N01 invoices from the own server address fail on day 3, other mail of that server passes daily':
+    month((d) => (d === 3 ? [none('192.0.2.10', 40)] : [])),
+  'N02 newsletter service passes daily, its monthly campaign fails on day 5': month(
+    (d) =>
+      d === 5
+        ? [
+            row('203.0.113.21', 900, 'fail', 'fail', {
+              dkim: [['newsletter.test', 'pass']],
+              spf: [['newsletter.test', 'pass']],
+            }),
+          ]
+        : [],
+    { base: [own(), dual(30)] },
+  ),
+  'N03 invoices on 27 October and 27 November fail, window is 28 Nov to 27 Dec': month(
+    (d) =>
+      d === -32 || d === -1
+        ? [row('198.51.100.40', 80, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] })]
+        : [],
+    { from: -40 },
+  ),
+  'N04 strict record, two receivers leave adkim and aspf out, only the third sees the failing service':
+    month(
+      (_d, o) =>
+        o === orgs[0]
+          ? [row('198.51.100.40', 25, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] })]
+          : [],
+      {
+        spec: (_d, o) => (o === orgs[0] ? { adkim: 's', aspf: 's' } : { adkim: null, aspf: null }),
+      },
+    ),
+  'N05 own newsletter with a broken key: own signature fails, SPF passes for the service': month(
+    () => [
+      row('203.0.113.20', 30, 'fail', 'fail', {
+        dkim: [['example.com', 'fail', 'nl']],
+        spf: [['bounce.newsletter.test', 'pass']],
+      }),
+    ],
+    { base: [own()] },
+  ),
+  'N06 no own mail in the reports at all, only forged': month(
+    () => forged(3).map((i) => none(net(i), 2)),
+    { base: [] },
+  ),
+  'N07 own web shop behind a busier stranger in the same /24': month((d) => [
+    ...forged(8).map((i) => none(`198.51.100.${100 + i}`, 5)),
+    ...(d === 9 ? [none('198.51.100.40', 6)] : []),
+  ]),
+  'N08 receiver writes raw pass for an unaligned service': month(() => [
+    row('198.51.100.40', 50, 'pass', 'pass', {
+      dkim: [['invoice.test', 'pass']],
+      spf: [['invoice.test', 'pass']],
+    }),
+  ]),
+  'N09 weekday mail only, 30 days': month(undefined, {
+    skip: (d) => [5, 6].includes((d + 3) % 7),
+  }),
+  'N10 weekday mail only, 60 days': month(undefined, {
+    from: -30,
+    skip: (d) => [5, 6].includes((d + 703) % 7),
+  }),
+  'N11 closed for ten days over a holiday': month(undefined, {
+    from: -30,
+    skip: (d) => d > 5 && d < 16,
+  }),
+  'N12 very small: one mail every fifth day to two receivers, 90 days, all pass': month(undefined, {
+    from: -60,
+    base: [own(1)],
+    orgs: orgs.slice(0, 2),
+    skip: (d) => (d + 600) % 5 !== 0,
+  }),
+  'N13 ordinary company forged from 60 networks': month((d) =>
+    forged(60)
+      .filter((i) => (i + d) % 6 === 0)
+      .map((i) => none(net(i), 1)),
+  ),
+  'N14 one report dated a year ahead': [
+    ...month(),
+    ['z.xml', xml({ org: 'x.test', id: 'f', begin: T0 + 400 * D, rows: [own(1)] })],
+  ],
+  'N15 one report of a stranger with strict alignment, newest of all': [
+    ...month(),
+    [
+      'z.xml',
+      xml({
+        org: 'x.test',
+        id: 'f',
+        begin: T0 + 29 * D + 3600,
+        adkim: 's',
+        aspf: 's',
+        rows: [own(1)],
+      }),
+    ],
+  ],
+  'N16 own service repaired 16 days ago, sends from a pool, one address not seen again': month(
+    (d) => [
+      row(
+        `198.51.100.${40 + (d % 9 === 4 && d < 14 ? 9 : d % 3)}`,
+        10,
+        d < 14 ? 'fail' : 'pass',
+        'fail',
+        {
+          dkim: [[d < 14 ? 'invoice.test' : 'example.com', 'pass']],
+        },
+      ),
+    ],
+  ),
+  'N17 temporary failure of the own server on day 27': month((d) =>
+    d === 27 ? [none('192.0.2.10', 4, { dkim: [['example.com', 'temperror']] })] : [],
+  ),
+  'N18 quarterly statement, repaired group by a different stream of a subdomain': month((d) =>
+    d === 2
+      ? [
+          row('198.51.100.90', 200, 'fail', 'fail', {
+            from: 'pay.example.com',
+            dkim: [['payroll.test', 'pass']],
+          }),
+        ]
+      : d % 2
+        ? [
+            row('198.51.100.90', 2, 'pass', 'fail', {
+              dkim: [
+                ['payroll.test', 'pass'],
+                ['example.com', 'pass'],
+              ],
+            }),
+          ]
+        : [],
+  ),
+};
 export const sets: Readonly<Record<string, Pair[]>> = {
   '01 control, all aligned': month(),
   '02 invoicing program, own server without DKIM and SPF, once a month 40 invoices': month(
@@ -304,4 +446,6 @@ export const sets: Readonly<Record<string, Pair[]>> = {
         ]
       : []),
   ]),
+
+  ...second,
 };

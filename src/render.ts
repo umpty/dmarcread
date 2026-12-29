@@ -26,17 +26,6 @@ function dayText(day: number): string {
   return new Date(day * 86400 * 1000).toISOString().slice(0, 10);
 }
 
-function percent(part: number, whole: number): string {
-  if (whole === 0) {
-    return '0 %';
-  }
-  if (part === whole) {
-    return '100 %';
-  }
-  const value = Math.floor((part / whole) * 1000) / 10;
-  return `${part > 0 ? Math.max(0.1, Math.min(99.9, value)) : 0} %`;
-}
-
 function download(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
   const link = h('a', { href: url, download: name });
@@ -140,6 +129,17 @@ function say(text: string, limit = 600): string {
   return safe(text, limit);
 }
 
+function focusKey(root: ParentNode, key: string | null): void {
+  if (key !== null) {
+    const target = root.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (target instanceof HTMLElement) {
+      target.focus();
+    }
+  }
+}
+
+const activeKey = () => document.activeElement?.getAttribute('data-key') ?? null;
+
 function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTMLElement {
   const { group } = view;
   const name = say(group.sender, 100);
@@ -152,32 +152,33 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
       { 'data-part': 'figures' },
       view.kind === 'passes'
         ? `${number(group.messages)} messages, passes`
-        : `${number(group.messages)} messages, ${number(view.refused)} would be refused (${view.share})`,
+        : `${number(group.messages)} messages in the period, ${number(view.inPeriod)} would be refused${view.share === '' ? '' : ` (${view.share})`}${view.outside > 0 ? `, ${number(view.outside)} more outside it` : ''}`,
     ),
   );
   if (view.kind === 'passes') {
     return h('li', { 'data-kind': 'passes' }, head);
   }
-  const decide = (choice: Choice | undefined) => {
-    if (choice === undefined) {
-      choices.decided.delete(group.sender);
-    } else {
-      choices.decided.set(group.sender, choice);
-    }
+  const decide = (choice: Choice) => {
+    choices.decided.set(group.sender, choice);
     choices.sure.delete(group.sender);
     redraw();
   };
   const pick = (choice: Choice, label: string) => {
     const radio = h('input', {
       type: 'radio',
-      name: `owner-${say(group.sender, 100)}`,
+      name: `owner-${name}`,
+      'data-key': `${choice}-${name}`,
       'aria-label': `${label}: ${name}`,
     });
     radio.checked = view.choice === choice;
     radio.addEventListener('change', () => decide(choice));
     return h('label', {}, radio, ` ${label}`);
   };
-  const sure = h('input', { type: 'checkbox', 'aria-label': `I am sure it is not mine: ${name}` });
+  const sure = h('input', {
+    type: 'checkbox',
+    'data-key': `sure-${name}`,
+    'aria-label': `I am sure it is not mine: ${name}`,
+  });
   sure.checked = view.sure;
   sure.addEventListener('change', () => {
     if (sure.checked) {
@@ -191,36 +192,50 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
     'li',
     { 'data-kind': view.kind },
     head,
+    h(
+      'p',
+      { 'data-part': 'when' },
+      `From ${say(view.dates.split(' to ')[0] ?? '')} to ${say(view.dates.split(' to ')[1] ?? '')}${view.stream === '' ? '' : `. ${say(view.stream, 300)}`}`,
+    ),
     h('p', { 'data-part': 'text' }, say(view.text)),
     view.action !== '' && h('p', { 'data-part': 'action' }, say(view.action)),
-    view.kind === 'refused' &&
+    (view.members.length > 0 || group.addresses > 4) &&
+      section(
+        `The ${number(group.addresses)} addresses`,
+        h('ul', {}, ...group.addressList.map((item) => h('li', {}, say(item, 80)))),
+      ),
+    h(
+      'div',
+      { 'data-part': 'choice', role: 'group', 'aria-label': `Is ${name} yours?` },
+      h(
+        'p',
+        {},
+        `Is ${name} yours? ${number(view.refused)} messages in all the reports${group.addresses > 1 ? `, from ${number(group.addresses)} addresses` : ''}`,
+      ),
       h(
         'div',
-        { 'data-part': 'choice', role: 'group', 'aria-label': `Is ${name} yours?` },
-        h('p', {}, `Is ${name} yours? (${number(view.refused)} messages)`),
-        h('div', { 'data-part': 'keys' }, pick('mine', 'Mine'), pick('notMine', 'Not mine')),
-        view.choice === 'notMine' &&
-          view.strong !== '' &&
-          h(
-            'label',
-            { 'data-part': 'ask' },
-            sure,
-            ` Ask again: ${say(view.strong)}. I am sure it is not mine`,
-          ),
+        { 'data-part': 'keys' },
+        pick('repaired', `Repaired, from ${view.proposed}`),
+        pick('notMine', 'Not mine'),
+        pick('todo', 'Still to do'),
       ),
+      view.choice === 'notMine' &&
+        view.strong !== '' &&
+        h(
+          'label',
+          { 'data-part': 'ask' },
+          sure,
+          ` Ask again: ${say(view.strong)}. I am sure it is not mine`,
+        ),
+    ),
   );
 }
 
 function verdict(answer: Answer): HTMLElement {
+  const first = answer.line.split(' ')[0] ?? '';
   return h(
     'div',
     { 'data-part': 'verdict', 'data-state': answer.state, role: 'status' },
-    h(
-      'p',
-      { 'data-part': 'line' },
-      h('span', { 'data-part': 'count' }, say(answer.line.split(' ')[0] ?? '')),
-      say(answer.line.slice((answer.line.split(' ')[0] ?? '').length)),
-    ),
     h('p', { 'data-part': 'title' }, say(answer.title, 400)),
     answer.steps.length > 0 &&
       h(
@@ -230,6 +245,12 @@ function verdict(answer: Answer): HTMLElement {
           h('li', {}, h('span', {}, say(step.text)), ' ', h('strong', {}, say(step.action))),
         ),
       ),
+    h(
+      'p',
+      { 'data-part': 'line' },
+      h('span', { 'data-part': 'count' }, say(first)),
+      say(answer.line.slice(first.length)),
+    ),
   );
 }
 
@@ -241,10 +262,10 @@ function rareList(choices: Choices, redraw: () => void, answer: Answer): HTMLEle
     h(
       'p',
       {},
-      `${say(answer.covered)}. Tick each kind that is in the senders above or that you do not send.`,
+      `${say(answer.runs)}. Tick each kind that is in the senders above or that you do not send.`,
     ),
     ...rareMail.map((label, index) => {
-      const box = h('input', { type: 'checkbox' });
+      const box = h('input', { type: 'checkbox', 'data-key': `rare-${index}` });
       box.checked = choices.rare.has(index);
       box.addEventListener('change', () => {
         if (box.checked) {
@@ -254,7 +275,7 @@ function rareList(choices: Choices, redraw: () => void, answer: Answer): HTMLEle
         }
         redraw();
       });
-      return h('label', {}, box, ` ${label}`);
+      return h('label', {}, box, h('span', {}, label));
     }),
   );
 }
@@ -268,7 +289,12 @@ function periodButtons(state: State, views: readonly Result[], redraw: () => voi
       .map((view) => {
         const button = h(
           'button',
-          { type: 'button', class: 'plain', 'aria-pressed': String(view.days === state.days) },
+          {
+            type: 'button',
+            class: 'plain',
+            'data-key': `period-${view.days}`,
+            'aria-pressed': String(view.days === state.days),
+          },
           view.days === 0 ? 'All reports' : `Last ${view.days} days`,
         );
         button.addEventListener('click', () => {
@@ -280,40 +306,116 @@ function periodButtons(state: State, views: readonly Result[], redraw: () => voi
   );
 }
 
-function sendersTable(answer: Answer): HTMLElement {
-  return table(
-    'Senders',
-    [
-      { head: 'Sender' },
-      { head: 'Messages', numeric: true },
-      { head: 'Refused', numeric: true },
-      { head: 'Aligned', numeric: true },
-      { head: 'Days', numeric: true },
-      { head: 'Note' },
-    ],
-    answer.senders.map((view) => [
-      view.group.sender,
-      view.group.messages,
-      view.refused,
-      percent(view.group.aligned, view.group.messages),
-      view.group.days,
-      view.text,
-    ]),
-    answer.senders.length,
-  );
-}
-
 function policyText(facts: Facts): string {
+  const stated = (name: string, value: string) => `${name}=${value === '' ? 'not stated' : value}`;
   const parts = [
-    `p=${facts.p || '-'}`,
+    `p=${facts.p || 'not stated'}`,
     facts.sp && `sp=${facts.sp}`,
     facts.np && `np=${facts.np}`,
     facts.pct && `pct=${facts.pct}`,
-    `adkim=${facts.adkim}`,
-    `aspf=${facts.aspf}`,
+    stated('adkim', facts.adkim),
+    stated('aspf', facts.aspf),
     facts.testing && `t=${facts.testing}`,
   ];
-  return parts.filter(Boolean).join(' ');
+  return `Your record, as the reports state it: ${parts.filter(Boolean).join(' ')}`;
+}
+
+function evidence(facts: Facts): HTMLElement {
+  return section(
+    'Evidence',
+    h('h3', {}, 'Days'),
+    table(
+      'Days',
+      [
+        { head: 'Day' },
+        { head: 'Reports', numeric: true },
+        { head: 'Messages', numeric: true },
+        { head: 'Aligned', numeric: true },
+        { head: 'Explained', numeric: true },
+        { head: 'Failing', numeric: true },
+      ],
+      facts.dayRows.map((row) => [
+        dayText(row.day),
+        row.reports,
+        row.messages,
+        row.aligned,
+        row.explained,
+        row.failing,
+      ]),
+      facts.dayRows.length,
+    ),
+    h('h3', {}, 'Addresses'),
+    table(
+      'Addresses',
+      [
+        { head: 'Address' },
+        { head: 'Messages', numeric: true },
+        { head: 'Aligned', numeric: true },
+        { head: 'Days', numeric: true },
+        { head: 'Senders' },
+      ],
+      facts.addressRows.map((row) => [row.ip, row.messages, row.aligned, row.days, row.senders]),
+      facts.addressesTotal,
+    ),
+    h('h3', {}, 'Records'),
+    table(
+      'Records',
+      [
+        { head: 'Day' },
+        { head: 'Receiver' },
+        { head: 'Address' },
+        { head: 'Messages', numeric: true },
+        { head: 'Disposition' },
+        { head: 'DKIM' },
+        { head: 'SPF' },
+        { head: 'Reason' },
+        { head: 'Header from' },
+        { head: 'Envelope from' },
+        { head: 'DKIM results' },
+        { head: 'SPF results' },
+      ],
+      facts.lines.map((line) => [
+        dayText(line.day),
+        line.org,
+        line.ip,
+        line.count,
+        line.disposition,
+        line.dkim,
+        line.spf,
+        line.reasons,
+        line.headerFrom,
+        line.envelopeFrom,
+        line.dkimAuth,
+        line.spfAuth,
+      ]),
+      facts.linesTotal,
+    ),
+    h('h3', {}, 'Reports'),
+    table(
+      'Reports',
+      [
+        { head: 'Receiver' },
+        { head: 'Contact' },
+        { head: 'Report id' },
+        { head: 'Period' },
+        { head: 'Messages', numeric: true },
+        { head: 'File' },
+        { head: 'Sent by' },
+        { head: 'Errors' },
+      ],
+      facts.reports.map((report) => [
+        report.org,
+        report.email,
+        report.id,
+        period(report.begin, report.end),
+        report.messages,
+        report.source,
+        report.via,
+        report.errors.join('; '),
+      ]),
+      facts.reports.length,
+    ),
+  );
 }
 
 function domainSection(
@@ -331,15 +433,10 @@ function domainSection(
     .map((file) => file.name);
   const answer = decide(facts, now, unread, choices);
   const redraw = () => {
-    const label = document.activeElement?.getAttribute('aria-label');
+    const key = activeKey();
     const next = domainSection(facts, views, state, now, redrawAll);
     element.replaceWith(next);
-    const box = [...next.querySelectorAll('input[aria-label]')].find(
-      (candidate) => candidate.getAttribute('aria-label') === label,
-    );
-    if (box instanceof HTMLElement) {
-      box.focus();
-    }
+    focusKey(next, key);
   };
   const element = h(
     'section',
@@ -348,7 +445,7 @@ function domainSection(
     verdict(answer),
     h('p', { 'data-part': 'covered' }, say(answer.covered)),
     periodButtons(state, views, redrawAll),
-    h('p', { 'data-part': 'policy' }, safe(policyText(facts), 200)),
+    h('p', { 'data-part': 'policy' }, safe(policyText(facts), 300)),
     h(
       'ul',
       { 'data-part': 'senders' },
@@ -360,110 +457,16 @@ function domainSection(
         'div',
         { 'data-part': 'doubts' },
         h('p', { 'data-part': 'heading' }, 'Doubts'),
-        list(answer.doubts),
+        h(
+          'ul',
+          {},
+          ...answer.doubts.map((doubt) =>
+            h('li', {}, h('span', {}, say(doubt.text)), ' ', h('strong', {}, say(doubt.action))),
+          ),
+        ),
       ),
     section('What these reports cannot show', list(answer.notes)),
-    section('Senders as a table', sendersTable(answer)),
-    section(
-      'Days',
-      table(
-        'Days',
-        [
-          { head: 'Day' },
-          { head: 'Reports', numeric: true },
-          { head: 'Messages', numeric: true },
-          { head: 'Aligned', numeric: true },
-          { head: 'Explained', numeric: true },
-          { head: 'Failing', numeric: true },
-        ],
-        facts.dayRows.map((row) => [
-          dayText(row.day),
-          row.reports,
-          row.messages,
-          row.aligned,
-          row.explained,
-          row.failing,
-        ]),
-        facts.dayRows.length,
-      ),
-    ),
-    section(
-      'Addresses',
-      table(
-        'Addresses',
-        [
-          { head: 'Address' },
-          { head: 'Messages', numeric: true },
-          { head: 'Aligned', numeric: true },
-          { head: 'Days', numeric: true },
-          { head: 'Senders' },
-        ],
-        facts.addressRows.map((row) => [row.ip, row.messages, row.aligned, row.days, row.senders]),
-        facts.addressesTotal,
-      ),
-    ),
-    section(
-      'Records',
-      table(
-        'Records',
-        [
-          { head: 'Day' },
-          { head: 'Receiver' },
-          { head: 'Address' },
-          { head: 'Messages', numeric: true },
-          { head: 'Disposition' },
-          { head: 'DKIM' },
-          { head: 'SPF' },
-          { head: 'Reason' },
-          { head: 'Header from' },
-          { head: 'Envelope from' },
-          { head: 'DKIM results' },
-          { head: 'SPF results' },
-        ],
-        facts.lines.map((line) => [
-          dayText(line.day),
-          line.org,
-          line.ip,
-          line.count,
-          line.disposition,
-          line.dkim,
-          line.spf,
-          line.reasons,
-          line.headerFrom,
-          line.envelopeFrom,
-          line.dkimAuth,
-          line.spfAuth,
-        ]),
-        facts.linesTotal,
-      ),
-    ),
-    section(
-      'Reports',
-      table(
-        'Reports',
-        [
-          { head: 'Receiver' },
-          { head: 'Contact' },
-          { head: 'Report id' },
-          { head: 'Period' },
-          { head: 'Messages', numeric: true },
-          { head: 'File' },
-          { head: 'Sent by' },
-          { head: 'Errors' },
-        ],
-        facts.reports.map((report) => [
-          report.org,
-          report.email,
-          report.id,
-          period(report.begin, report.end),
-          report.messages,
-          report.source,
-          report.via,
-          report.errors.join('; '),
-        ]),
-        facts.reports.length,
-      ),
-    ),
+    evidence(facts),
   );
   return element;
 }
@@ -503,7 +506,11 @@ export function show(root: HTMLElement, views: readonly Result[], state: State, 
     return;
   }
   state.days = result.days;
-  const redraw = () => show(root, views, state, now);
+  const redraw = () => {
+    const key = activeKey();
+    show(root, views, state, now);
+    focusKey(root, key);
+  };
   const domains = result.domains.slice(0, 50);
   const hidden = result.domains.length - domains.length;
   root.replaceChildren(
