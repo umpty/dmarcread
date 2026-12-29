@@ -118,7 +118,7 @@ test('a sender is marked as not yours with the checkbox, and the answer follows'
   const box = root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]');
   box?.focus();
   box?.click();
-  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('ready');
+  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('open');
   expect(choices.get('example.com')?.has('provider.test')).toBe(true);
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Not mine: provider.test');
   root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]')?.click();

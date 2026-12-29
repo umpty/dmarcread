@@ -139,10 +139,6 @@ body {
   background: var(--surface);
 }
 
-[data-part="verdict"][data-state="ready"] {
-  border-inline-start-color: var(--success);
-}
-
 [data-part="verdict"][data-state="stopped"] {
   border-inline-start-color: var(--danger);
 }

@@ -49,7 +49,9 @@ test('a folder of reports gives an answer, and a sender that is not yours can be
   await month({ provider: true });
   await page.goto('');
   await page.locator('#folder').setInputFiles(join(folder, 'reports'));
-  await expect(page.getByText(/^Not ready for p=reject$/)).toBeVisible();
+  await expect(
+    page.getByText(/^900 messages of 6,255 in these reports would be refused/),
+  ).toBeVisible();
   await expect(page.getByText('1 sender fails: provider.test', { exact: true })).toBeVisible();
   await expect(page.getByText(/, 90 reports from 3 receivers, 6,255 messages$/)).toBeVisible();
   const row = page.getByRole('row', { name: /provider\.test/ });
@@ -57,11 +59,16 @@ test('a folder of reports gives an answer, and a sender that is not yours can be
   const box = () => page.getByRole('row', { name: /provider\.test/ }).getByRole('checkbox');
   await box().focus();
   await page.keyboard.press('Space');
-  await expect(page.getByText('Ready for p=reject')).toBeVisible();
+  await expect(
+    page.getByText(/^900 messages of 6,255 in these reports would be refused/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Left out because you said they are not yours: provider\.test/),
+  ).toBeVisible();
   await expect(box()).toBeFocused();
   await expect(box()).toBeChecked();
   await page.keyboard.press('Space');
-  await expect(page.getByText(/^Not ready for p=reject/)).toBeVisible();
+  await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
 });
 
 test('single files are read, and a file that cannot be read is named', async ({ page }) => {
@@ -81,7 +88,7 @@ test('single files are read, and a file that cannot be read is named', async ({ 
     page.getByRole('row', { name: /cut\.xml\.gz.*not read.*damaged or cut off/ }),
   ).toBeVisible();
   await expect(page.getByRole('row', { name: /notes\.txt.*left out/ })).toBeVisible();
-  await expect(page.getByText(/Not ready for p=reject/)).toBeVisible();
+  await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
 });
 
 test('text from a stranger is shown as text and made visible', async ({ page }) => {
@@ -108,7 +115,7 @@ test('text from a stranger is shown as text and made visible', async ({ page }) 
   );
   await page.goto('');
   await page.locator('#files').setInputFiles([join(folder, 'a.xml'), join(folder, 'b.xml')]);
-  await expect(page.getByText(/^(Ready|Not ready) for p=reject/)).toBeVisible();
+  await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
   await page.locator('summary', { hasText: 'Reports' }).click();
   await expect(page.getByRole('cell', { name: /gnp/ }).first()).toContainText('<U+202E>gnp<img');
   expect(await page.locator('img[src="x"], script:not([src])').count()).toBe(0);
@@ -214,7 +221,9 @@ test('a large folder is read and the page stays usable', async ({ page }) => {
   });
   await page.goto('');
   await page.locator('#folder').setInputFiles(join(folder, 'reports'));
-  await expect(page.getByText(/^Ready for p=reject/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/in these reports would be refused/)).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(page.getByText(/150 reports from 5 receivers/)).toBeVisible();
 });
 
@@ -222,7 +231,7 @@ test('the result is accessible and fits a narrow screen', async ({ page }) => {
   await month({ provider: true, days: 14 });
   await page.goto('');
   await page.locator('#folder').setInputFiles(join(folder, 'reports'));
-  await expect(page.getByText(/^Not ready for p=reject/)).toBeVisible();
+  await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
   await page.locator('summary', { hasText: 'Days' }).click();
   await page.locator('summary', { hasText: 'Addresses' }).click();
   await expectAccessible(page);
