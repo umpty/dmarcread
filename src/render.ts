@@ -147,10 +147,16 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
     'p',
     { 'data-part': 'sender' },
     h('strong', {}, name),
-    ` ${number(group.messages)} messages`,
+    h(
+      'span',
+      { 'data-part': 'figures' },
+      view.kind === 'passes'
+        ? `${number(group.messages)} messages, passes`
+        : `${number(group.messages)} messages, ${number(view.refused)} would be refused (${view.share})`,
+    ),
   );
   if (view.kind === 'passes') {
-    return h('li', { 'data-kind': 'passes' }, head, h('p', {}, 'Passes.'));
+    return h('li', { 'data-kind': 'passes' }, head);
   }
   const decide = (choice: Choice | undefined) => {
     if (choice === undefined) {
@@ -185,23 +191,22 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
     'li',
     { 'data-kind': view.kind },
     head,
-    h(
-      'p',
-      {},
-      h('strong', {}, `Would be refused: ${number(view.refused)} messages (${view.share}).`),
-      ` ${say(view.text)}`,
-    ),
-    view.action !== '' && h('p', {}, say(view.action)),
+    h('p', { 'data-part': 'text' }, say(view.text)),
+    view.action !== '' && h('p', { 'data-part': 'action' }, say(view.action)),
     view.kind === 'refused' &&
       h(
         'div',
         { 'data-part': 'choice', role: 'group', 'aria-label': `Is ${name} yours?` },
-        h('p', {}, h('strong', {}, `Is ${name} yours? (${number(view.refused)} messages)`)),
-        pick('mine', 'Mine'),
-        pick('notMine', 'Not mine'),
+        h('p', {}, `Is ${name} yours? (${number(view.refused)} messages)`),
+        h('div', { 'data-part': 'keys' }, pick('mine', 'Mine'), pick('notMine', 'Not mine')),
         view.choice === 'notMine' &&
           view.strong !== '' &&
-          h('label', {}, sure, ` Ask again: ${say(view.strong)}. I am sure it is not mine`),
+          h(
+            'label',
+            { 'data-part': 'ask' },
+            sure,
+            ` Ask again: ${say(view.strong)}. I am sure it is not mine`,
+          ),
       ),
   );
 }
@@ -210,12 +215,17 @@ function verdict(answer: Answer): HTMLElement {
   return h(
     'div',
     { 'data-part': 'verdict', 'data-state': answer.state, role: 'status' },
-    h('p', { 'data-part': 'line' }, say(answer.line)),
+    h(
+      'p',
+      { 'data-part': 'line' },
+      h('span', { 'data-part': 'count' }, say(answer.line.split(' ')[0] ?? '')),
+      say(answer.line.slice((answer.line.split(' ')[0] ?? '').length)),
+    ),
     h('p', { 'data-part': 'title' }, say(answer.title, 400)),
     answer.steps.length > 0 &&
       h(
-        'ul',
-        {},
+        'ol',
+        { 'data-part': 'steps' },
         ...answer.steps.map((step) =>
           h('li', {}, h('span', {}, say(step.text)), ' ', h('strong', {}, say(step.action))),
         ),
@@ -227,7 +237,7 @@ function rareList(choices: Choices, redraw: () => void, answer: Answer): HTMLEle
   return h(
     'div',
     { 'data-part': 'rare', role: 'group', 'aria-label': 'Mail that is sent rarely' },
-    h('p', {}, h('strong', {}, 'Mail that is sent rarely')),
+    h('p', { 'data-part': 'heading' }, 'Mail that is sent rarely'),
     h(
       'p',
       {},
@@ -345,8 +355,14 @@ function domainSection(
       ...answer.senders.map((view) => senderRow(view, choices, redraw)),
     ),
     rareList(choices, redraw, answer),
-    list(answer.doubts),
-    list(answer.notes),
+    answer.doubts.length > 0 &&
+      h(
+        'div',
+        { 'data-part': 'doubts' },
+        h('p', { 'data-part': 'heading' }, 'Doubts'),
+        list(answer.doubts),
+      ),
+    section('What these reports cannot show', list(answer.notes)),
     section('Senders as a table', sendersTable(answer)),
     section(
       'Days',
@@ -456,11 +472,10 @@ function filesSection(result: Result): HTMLElement {
   const order = { failed: 0, duplicate: 1, skipped: 2, read: 3 };
   const rows = [...result.files].sort((a, b) => order[a.status] - order[b.status]);
   const counts = `${number(result.read)} read, ${number(result.duplicates)} double, ${number(result.skipped)} left out, ${number(result.failed)} not read`;
-  return h(
-    'section',
-    { 'data-part': 'files' },
-    h('h2', {}, 'Files'),
-    h('p', { 'data-part': result.failed > 0 ? 'failed' : 'covered' }, counts),
+  const wrapper = h(
+    'details',
+    { 'data-part': 'files', ...(result.failed > 0 ? { open: '' } : {}) },
+    h('summary', { 'data-part': result.failed > 0 ? 'failed' : 'covered' }, `Files: ${counts}`),
     table(
       'Files',
       [{ head: 'File' }, { head: 'Result' }, { head: 'Detail' }],
@@ -478,6 +493,7 @@ function filesSection(result: Result): HTMLElement {
       rows.length,
     ),
   );
+  return wrapper;
 }
 
 /** Shows what was found. Everything from the reports goes in as text. */

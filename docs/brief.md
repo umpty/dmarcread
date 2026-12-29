@@ -81,7 +81,7 @@ A reload is the update. Nothing is stored in the browser. The release is a copy 
 
 ## Deviations
 
-- The Hallmark design of the handbook is not used. The page is made from the tokens of the template.
+- The design follows the Hallmark skill for an app screen with the theme Furrow (paper, ink rules, one tangerine signal, moulded keys) and system fonts, because the handbook asks for fonts that are part of the site and none of the theme's fonts is. Its Floor was checked with `sloplint`, which fails on the missing stamp comment in the CSS: the handbook allows no comments in static files, so that one finding stays.
 - `.github/browser.ts` and the rules of biome forbid classes that code makes, so the page uses `data-part` for them.
 
 ## Done

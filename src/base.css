@@ -6,6 +6,7 @@
 }
 
 html {
+  overflow-x: clip;
   background: var(--background);
   color: var(--text);
   font: var(--weight-body) var(--text-body) / var(--line-body) var(--font-text);
@@ -55,13 +56,9 @@ a:hover {
 
 .display {
   margin-inline-start: -0.04em;
-  font-size: var(--text-display);
+  font-size: var(--text-figure);
   letter-spacing: -0.04em;
   word-spacing: 0.06em;
-}
-
-.display[data-long] {
-  font-size: var(--text-heading);
 }
 
 .action {
@@ -71,7 +68,6 @@ a:hover {
   border-radius: var(--radius-large);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-size: var(--text-large);
   line-height: var(--line-heading);
   cursor: pointer;
   transition: background-color var(--duration-leave) var(--ease-leave);
@@ -79,8 +75,22 @@ a:hover {
 
 .action {
   display: block;
-  padding: var(--space-4) var(--space-5);
+  min-block-size: var(--size-6);
+  padding: var(--space-2) var(--space-5);
+  box-shadow: var(--shadow-key);
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
   text-decoration: none;
+}
+
+.action:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.action:disabled {
+  background: var(--disabled);
+  cursor: default;
 }
 
 .action:hover {

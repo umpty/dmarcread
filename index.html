@@ -32,18 +32,18 @@
     <main class="stage">
       <p class="trial">Trial version: do not rely on the answers yet</p>
       <section class="intake" id="intake">
-        <h1>DMARC reports</h1>
+        <h1>May I go to p=reject?</h1>
         <div class="drop" id="drop">
-          <p>Drop a folder or files</p>
+          <p>Drop the folder of DMARC reports here</p>
           <div class="buttons">
             <button class="action" id="choose-folder" type="button">Choose folder</button>
-            <button class="action" id="choose-files" type="button">Choose files</button>
+            <button class="plain" id="choose-files" type="button">Choose files</button>
             <button class="plain" id="stop" type="button" hidden>Stop</button>
           </div>
           <input id="folder" type="file" webkitdirectory hidden aria-label="Folder">
           <input id="files" type="file" multiple hidden aria-label="Files">
         </div>
-        <output id="status" for="folder files">Stays in this browser</output>
+        <output id="status" for="folder files">XML, gzip, zip, mail and mbox files. Stays in this browser</output>
       </section>
       <div class="results" id="results"></div>
     </main>
