@@ -162,7 +162,7 @@ test('the second question is shown when a sender that looks like yours is not mi
   root.querySelector<HTMLInputElement>('input[aria-label^="I am sure"]')?.click();
   expect(choices.get('example.com')?.sure.has('example.com')).toBe(true);
   expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('rare');
-  radio('Still to do: example.com')?.click();
+  radio('Not repaired or not sure: example.com')?.click();
   expect(choices.get('example.com')?.sure.has('example.com')).toBe(false);
   radio('Not mine: example.com')?.click();
   expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('decide');
@@ -308,4 +308,24 @@ test('a bundle asks whether any of the networks is yours and has no repaired key
   expect(
     root.querySelector('input[aria-label^="Repaired"][aria-label$="networks that never pass"]'),
   ).toBeNull();
+});
+
+test('every address of a large sender is drawn on the page, not only the first fifty', async () => {
+  const { root } = await renderSet(
+    'P09 one stranger network of 70 addresses in a /24 with the own shop as the smallest',
+  );
+  expect(root.querySelectorAll('[data-part="addresses"] li')).toHaveLength(71);
+});
+
+test("a sender with other passing mail gets the question and the two choices, and the page names the statement as the user's own", async () => {
+  const { root } = await renderSet(
+    'R1 invoices from the own server fail on 1 December, only other mail of that server passes later',
+  );
+  expect(root.querySelector('[data-part="mixed"]')?.textContent).toMatch(
+    /^Other mail from here passes/,
+  );
+  const label = (text: string) => root.querySelector(`input[aria-label^="${text}"]`);
+  expect(label('Repaired, I tested it')).not.toBeNull();
+  expect(label('Not repaired or not sure')).not.toBeNull();
+  expect(label('Repaired, passing since')).toBeNull();
 });

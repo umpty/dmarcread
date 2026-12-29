@@ -26,12 +26,12 @@ provider.test    504 messages in the period, 504 would be refused (100 %)
   From 2026-11-01 to 2026-11-24. From example.com; signed by provider.test; envelope example.com
   Mail signed as provider.test, not as example.com.
   If it is your service, let it sign with example.com. If it is a mailing list or forwarder, p=reject refuses it. If it is somebody else, refusing is what you want.
-  Is provider.test yours?  ( ) Repaired, from 2026-11-25  ( ) Not mine  ( ) Still to do
+  Is provider.test yours?  ( ) Repaired, passing since 2026-11-25  ( ) Not mine  ( ) Still to do
 
 mail.example.com    3,708 messages in the period, passes
 ```
 
-The question is the heading of the page and the answer follows it. Every sender with refused mail in all the reports that were loaded stands in the list, with the number, the first and last date and the stream (From domain, signing domain, envelope domain). You decide for each: "Repaired", "Not mine" or "Still to do". The page offers a date for "Repaired" only when mail of that sender, or from the same address, passed after its last failure, and the date is that of the first pass. Without such mail the key says "Repaired, not seen yet", and the answer is "Wait for the next reports", never "Ready". The page never concludes by itself that a sender is repaired. Many small networks that never pass and send little are one decision, never together with a sender that signs with or sends from your domain, has the envelope of a subdomain of it, passed even once, or sent a few days with many messages. Every sender shows every address it holds, with the numbers, in a list that scrolls. Under the senders come the questions about mail that is sent rarely, the doubts with a step each, and one section "Evidence" with the tables per day, per address, the records as reported and the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
+The question is the heading of the page and the answer follows it. Every sender with refused mail in all the reports that were loaded stands in the list, with the number, the first and last date and the stream (From domain, signing domain, envelope domain). You decide for each: "Repaired", "Not mine" or "Still to do". The page offers a date for "Repaired" only as proof: everything of that sender failed before and everything passed after, from the same address and with the same From domain. When other mail from the same address passes in the period in which some failed, the reports cannot tell whether the failing kind was sent again, and the page says so: "Other mail from here passes. These N messages did not: what were they?", with the days. The choices are then "Repaired, I tested it", which the answer names as your own statement, and "Not repaired or not sure". Without such mail the key says "Repaired, not seen yet", and the answer is "Wait for the next reports", never "Ready". The page never concludes by itself that a sender is repaired. Many small networks that never pass and send little are one decision, and networks that each send one short burst are one more, never together with a sender that signs with or sends from your domain, has the envelope of a subdomain of it, passed even once, or sent a few days with many messages. Every sender shows every address it holds, with the numbers, in a list that scrolls. Under the senders come the questions about mail that is sent rarely, the doubts with a step each, and one section "Evidence" with the tables per day, per address, the records as reported and the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
 
 ### What it says
 
@@ -44,7 +44,7 @@ The answer is built from the senders and is one of these:
 | Senders of yours would be refused | You said "Still to do". Repair them first |
 | Wait for the next reports | You said "Repaired" for a sender of which no mail has passed since its last failure |
 | One question left | The list of mail that is sent rarely is not ticked |
-| Ready for p=reject, if the senders you marked are repaired or not yours | Everything is decided. The answer names how many senders you marked, and the first line still counts their mail |
+| Ready for p=reject, if the senders you marked are repaired, tested or not yours | Everything is decided. The answer names how many senders you marked, and the first line still counts their mail |
 
 It never says a plain "ready". A sender that is under your own domain, has some mail that passes, sends from an address that also has mail that passes, or carries a failed signature of your domain, asks a second time before "Not mine" counts.
 
@@ -77,14 +77,13 @@ Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is coun
 
 ### Measured
 
-Seconds from choosing the folder to the answer, for 5,000 gzip files of 100 rows each, and for one gzip file of 100,000 rows that is 48 MB when unpacked. Measured on 2026-12-29 on the machine of the developer, which was busy with other work (load 30 to 40), so a quiet machine is faster:
+Seconds from choosing the folder to the answer, for one gzip file of 100,000 rows (48 MB unpacked, one tenth of its mail failing from different addresses), measured on 2026-12-29 on the machine of the developer at a load of 38, so a quiet machine is faster:
 
 | | Chromium | Firefox | WebKit |
 |---|---|---|---|
-| 5,000 files | 33 | 38 | 19 |
-| 100,000 rows | 4.2 | 5.9 | 2.6 |
+| 100,000 rows | 9.3 | 5.9 | 4.2 |
 
-A run of the same files a few minutes earlier, at a higher load, took up to 56 and 24 seconds in Chromium.
+The analysis alone takes under half a second for 100,000 records, and a test proves that its time grows with the number of records and not with the square of it. The time of 5,000 files was measured before the lists of addresses were added and has not been measured again.
 
 The totals per address were compared with parsedmarc 11.3.0 (`node compare/compare.mjs`, needs Docker): 30 reports in three styles, 8 addresses, the same messages and the same aligned messages for each.
 

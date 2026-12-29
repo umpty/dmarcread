@@ -203,6 +203,7 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
         { 'data-part': 'when' },
         `Mail of it passed after that: ${number(view.passed)} messages since ${view.proposed}`,
       ),
+    view.mixed !== '' && h('p', { 'data-part': 'mixed' }, say(view.mixed, 2000)),
     h('p', { 'data-part': 'text' }, say(view.text)),
     view.action !== '' && h('p', { 'data-part': 'action' }, say(view.action)),
     h(
@@ -238,16 +239,22 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
         { 'data-part': 'keys' },
         ...(view.members.length > 0
           ? [pick('notMine', 'None of them is mine'), pick('todo', 'One of them is mine')]
-          : [
-              pick(
-                'repaired',
-                view.proposed === ''
-                  ? 'Repaired, not seen yet'
-                  : `Repaired, passing since ${view.proposed}`,
-              ),
-              pick('notMine', 'Not mine'),
-              pick('todo', 'Still to do'),
-            ]),
+          : view.proof === 'mixed'
+            ? [
+                pick('tested', 'Repaired, I tested it'),
+                pick('notMine', 'Not mine'),
+                pick('todo', 'Not repaired or not sure'),
+              ]
+            : [
+                pick(
+                  'repaired',
+                  view.proposed === ''
+                    ? 'Repaired, not seen yet'
+                    : `Repaired, passing since ${view.proposed}`,
+                ),
+                pick('notMine', 'Not mine'),
+                pick('todo', 'Still to do'),
+              ]),
       ),
       view.choice === 'notMine' &&
         view.strong !== '' &&

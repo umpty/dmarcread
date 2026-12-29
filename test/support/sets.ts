@@ -362,6 +362,74 @@ const third: Record<string, Pair[]> = {
       dkim: [[d < 21 ? 'example.com' : 'invoice.test', 'pass']],
     }),
   ]),
+  'R1 invoices from the own server fail on 1 December, only other mail of that server passes later':
+    month((d) => (d === 3 ? [none('192.0.2.10', 40)] : [])),
+  'R2 same address, payroll with From pay.example.com fails on 1 December, other From passes later':
+    month((d) =>
+      d === 3
+        ? [
+            row('192.0.2.10', 60, 'fail', 'fail', {
+              from: 'pay.example.com',
+              dkim: [['payroll.test', 'pass']],
+            }),
+          ]
+        : [],
+    ),
+  'R3 monthly campaign of the newsletter fails, its daily mail passes from another address': month(
+    (d) =>
+      d === 5
+        ? [row('203.0.113.21', 900, 'fail', 'fail', { dkim: [['newsletter.test', 'pass']] })]
+        : [],
+    { base: [own(), dual(30)] },
+  ),
+  'R6 sixty strangers that each send 9 messages on one day': month((d) =>
+    forged(60)
+      .filter((i) => i % 30 === d)
+      .map((i) => none(net(i), 3)),
+  ),
+  'R7 two programs behind one service, one repaired, the other has not sent since': month((d) => [
+    ...(d < 15
+      ? [
+          row('198.51.100.40', 5, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] }),
+          ...(d === 4
+            ? [row('198.51.100.41', 90, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] })]
+            : []),
+        ]
+      : [
+          row('198.51.100.40', 5, 'pass', 'fail', {
+            dkim: [
+              ['invoice.test', 'pass'],
+              ['example.com', 'pass'],
+            ],
+          }),
+        ]),
+  ]),
+  'Q04 own network with pay.example.com in From, many days with few messages, between three strangers':
+    month((d) => [
+      ...forged(3)
+        .filter((i) => (i + d) % 6 === 0)
+        .map((i) => none(net(i), 1)),
+      ...((d + 7) % 6 === 0 ? [none('198.51.101.9', 1, { from: 'pay.example.com' })] : []),
+    ]),
+  'Q05 one receiver states the alignment in half of its reports and leaves it out in the others':
+    month(undefined, { spec: (d) => (d % 2 ? { adkim: null, aspf: null } : {}) }),
+  'Q06 payroll from pay.example.com fails until day 14, the same address passes later with another From':
+    month((d) => [
+      row(
+        '198.51.100.70',
+        10,
+        d < 15 ? 'fail' : 'pass',
+        'fail',
+        d < 15
+          ? { from: 'pay.example.com', dkim: [['payroll.test', 'pass']] }
+          : {
+              dkim: [
+                ['payroll.test', 'pass'],
+                ['example.com', 'pass'],
+              ],
+            },
+      ),
+    ]),
 };
 export const sets: Readonly<Record<string, Pair[]>> = {
   '01 control, all aligned': month(),
