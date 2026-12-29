@@ -130,7 +130,7 @@ test('text from a stranger is shown as text and made visible', async ({ page }) 
   await page.goto('');
   await page.locator('#files').setInputFiles([join(folder, 'a.xml'), join(folder, 'b.xml')]);
   await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
-  await page.locator('summary', { hasText: 'Reports' }).click();
+  await page.locator('summary', { hasText: /^Reports$/ }).click();
   await expect(page.getByRole('cell', { name: /gnp/ }).first()).toContainText('<U+202E>gnp<img');
   expect(await page.locator('img[src="x"], script:not([src])').count()).toBe(0);
   expect(await page.title()).toBe('dmarcread');
@@ -219,6 +219,8 @@ test('files can be dropped', async ({ page }) => {
         new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
       );
   }, data);
+  await expect(page.getByText(/Files: 1 read, 0 double/)).toBeVisible();
+  await page.locator('summary', { hasText: /^Files:/ }).click();
   await expect(page.getByRole('row', { name: /dropped\.xml.*read/ })).toBeVisible();
 });
 

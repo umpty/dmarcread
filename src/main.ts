@@ -34,6 +34,7 @@ function finish(text: string): void {
 function start(inputs: readonly Input[]): void {
   worker?.terminate();
   results.replaceChildren();
+  intake.removeAttribute('data-done');
   if (inputs.length === 0) {
     status.value = 'No files';
     return;
@@ -49,6 +50,7 @@ function start(inputs: readonly Input[]): void {
       status.value = `Reading ${message.done.toLocaleString('en')} of ${message.total.toLocaleString('en')}`;
     } else if (message.type === 'done') {
       finish('');
+      intake.setAttribute('data-done', '');
       display(message.views);
     } else {
       finish(`Failed: ${message.message}`);

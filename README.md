@@ -33,7 +33,7 @@ provider.test    504 messages, 100 % of its mail would be refused
 mail.example.com    3,708 messages. Passes.
 ```
 
-The first line always says how many messages in the reports would be refused under p=reject. Under it the page says what is missing, as one question at a time. For every sender with refused mail you answer "Mine" or "Not mine". Under it come the questions about mail that is sent rarely, the tables per day, per address, the records as reported, the reports with who sent each, and every file with what became of it. Each table can be saved as CSV.
+The first line always says how many messages in the reports would be refused under p=reject. Under it the page says what is missing, as one question at a time. For every sender with refused mail you answer "Mine" or "Not mine". Under it come the questions about mail that is sent rarely, the tables per day, per address, the records as reported, the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
 
 ### What it says
 

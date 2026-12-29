@@ -18,44 +18,48 @@
   --size-6: 3rem;
 
   --font-text: system-ui, sans-serif;
-  --font-code: ui-monospace, monospace;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --text-small: 0.875rem;
   --text-body: 1.125rem;
   --text-large: 1.5rem;
+  --text-figure: clamp(2.5rem, 1rem + 6vw, 4.5rem);
   --text-title: 2.25rem;
-  --text-heading: clamp(2.25rem, 0.75rem + 6vw, 6.5rem);
-  --text-display: clamp(3rem, 0.5rem + min(14vw, 24vh), 14rem);
   --line-body: 1.5;
   --line-heading: 1.1;
   --weight-body: 400;
   --weight-strong: 800;
 
-  --background: light-dark(#f5f5f0, #131311);
-  --surface: light-dark(#ffffff, #1f1f1c);
-  --text: light-dark(#151513, #f2f1ea);
-  --text-muted: light-dark(#5c5b54, #a9a79d);
-  --border: light-dark(#7f7d74, #7d7b72);
-  --accent: light-dark(#ffd60a, #ffd60a);
-  --accent-hover: light-dark(#ffe24d, #ffe24d);
-  --text-on-accent: light-dark(#151513, #151513);
-  --text-on-accent-muted: light-dark(#565000, #565000);
-  --focus: light-dark(#151513, #f2f1ea);
-  --danger: light-dark(#ab1f16, #ff9489);
-  --warning: light-dark(#7d4b00, #ffbd59);
-  --success: light-dark(#1b6335, #82dd9f);
-  --info: light-dark(#1a5599, #92c5ff);
-  --selected: light-dark(#fff1a8, #453c0b);
+  --background: light-dark(#f5f1ea, #171310);
+  --surface: light-dark(#fffdfa, #231e1b);
+  --text: light-dark(#14110f, #eeebe4);
+  --text-muted: light-dark(#58514c, #afaaa3);
+  --border: light-dark(#7f7973, #7f7973);
+  --rule: light-dark(#dbd7ce, #3b3530);
+  --accent: light-dark(#fc6b33, #ff8244);
+  --accent-hover: light-dark(#ff8648, #ff9b5c);
+  --text-on-accent: light-dark(#14110f, #14110f);
+  --text-on-accent-muted: light-dark(#14110f, #14110f);
+  --focus: light-dark(#a30800, #ffbe7e);
+  --danger: light-dark(#a21b18, #f98f82);
+  --warning: light-dark(#7d4a07, #eabc6e);
+  --success: light-dark(#246e3a, #7ccd8e);
+  --info: light-dark(#005a9d, #85bcf5);
+  --selected: light-dark(#fed8c4, #4d3020);
   --disabled: light-dark(#b9b7ad, #55534c);
   --overlay: light-dark(rgb(21 21 19 / 40%), rgb(0 0 0 / 60%));
 
   --border-thin: 1px;
   --border-thick: 2px;
 
-  --radius-small: 0.5rem;
-  --radius-large: 1.5rem;
+  --radius-small: 0.375rem;
+  --radius-large: 0.625rem;
 
   --shadow-raised: 0 1px 2px light-dark(rgb(21 21 19 / 16%), rgb(0 0 0 / 40%));
   --shadow-floating: 0 8px 24px light-dark(rgb(21 21 19 / 16%), rgb(0 0 0 / 40%));
+
+  --shadow-key:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 30%)),
+    inset 0 -2px 0 rgb(0 0 0 / 22%);
 
   --focus-width: 2px;
   --focus-offset: 3px;
