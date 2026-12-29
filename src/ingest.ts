@@ -195,7 +195,7 @@ function fold(report: Report, org: string): Map<string, Line> {
       count: row.count,
       aligned,
       explained,
-      mode: `${report.policy.adkim}${report.policy.aspf}`,
+      mode: `${report.policy.adkim || '?'}${report.policy.aspf || '?'}`,
       ownFailed: row.dkimResults.some(
         (item) => item.result !== 'pass' && related(report.policy.domain, item.domain),
       ),
@@ -245,6 +245,9 @@ async function addReport(
   bytes: Uint8Array<ArrayBuffer>,
 ): Promise<void> {
   const report = parseReport(decodeText(bytes), { rows: context.limits.rows });
+  if (report.end > Date.now() / 1000 + 2 * 86400) {
+    throw new Refused('the report is dated more than two days ahead, which no receiver does');
+  }
   const org = report.org.toLowerCase();
   const digest = await hash(bytes);
   const key =
@@ -348,7 +351,7 @@ async function handle(
 ): Promise<void> {
   try {
     if (depth > context.limits.depth) {
-      throw new Refused('files inside files go deeper than three levels');
+      throw new Refused(`files inside files go deeper than ${context.limits.depth} levels`);
     }
     const found = sniff(bytes, name);
     switch (found.kind) {
@@ -409,7 +412,8 @@ async function handle(
         if (attachments.length === 0) {
           throw new Refused(
             'the mail has no attachment: a mail about a report that lost it is not a report',
-            looksLikeReport(name) || /report|dmarc|aggregate/i.test(mail.subject ?? ''),
+            parent !== 'mbox' &&
+              (looksLikeReport(name) || /report|dmarc|aggregate/i.test(mail.subject ?? '')),
           );
         }
         for (const [number, item] of attachments.entries()) {
@@ -436,7 +440,9 @@ async function handle(
       }
       case 'mbox': {
         const text = new TextDecoder('latin1').decode(bytes);
-        const parts = text.split(/^From \S+ [^\r\n]*\r?\n/m).filter((part) => part.trim() !== '');
+        const parts = text
+          .split(/^From \S+ [^\r\n]*\r?\n(?=[\x21-\x39\x3b-\x7e]+:)/m)
+          .filter((part) => part.trim() !== '');
         if (parts.length > context.limits.messages) {
           context.data.files.push({
             name: safe(name, 300),

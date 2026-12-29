@@ -488,3 +488,47 @@ test('a mailbox file with more mails than the limit names the rest', async () =>
     ),
   ).toBe(true);
 });
+
+test('files inside files are read down to six levels and not deeper', async () => {
+  const wrap = async (levels: number) => {
+    let data = one('deep');
+    for (let level = 0; level < levels; level += 1) {
+      data = await gzip(data);
+    }
+    return data;
+  };
+  const five = await ingest([source('five.gz', await wrap(5))]);
+  expect(five.files[0]?.status).toBe('read');
+  const six = await ingest([source('six.gz', await wrap(6))]);
+  expect(six.files[0]).toMatchObject({
+    status: 'failed',
+    detail: 'files inside files go deeper than 6 levels',
+  });
+});
+
+test('a mailbox restores the lines that it quoted, and splits only where a header follows', async () => {
+  const report = xml({ rows: [aligned], id: 'FROMID' }).replace(
+    '<report_id>FROMID</report_id>',
+    '<report_id>\n>From restored\n</report_id>',
+  );
+  const mail = (body: string) =>
+    `From a@receiver-a.test Mon Nov  2 03:00:00 2026\r\nFrom: a@receiver-a.test\r\nSubject: Report domain: example.com\r\nMIME-Version: 1.0\r\nContent-Type: text/xml; name="r.xml"\r\nContent-Disposition: attachment; filename="r.xml"\r\n\r\n${body}\r\n`;
+  const data = await ingest([source('box.mbox', bytes(mail(report)))]);
+  expect(data.reports[0]?.id).toBe('From restored');
+  const plain = xml({ rows: [aligned], id: 'plain' });
+  const split = await ingest([
+    source(
+      'apart.mbox',
+      bytes(mail(`${plain}\n<!--\nFrom scratch we built this\nnot a header line\n-->\n`)),
+    ),
+  ]);
+  expect(split.files.map((file) => file.status)).toEqual(['read']);
+});
+
+test('a mail in a mailbox that has no attachment is named and left out, and does not stop the answer', async () => {
+  const box = bytes(
+    'From a@b.test Mon Nov  2 03:00:00 2026\r\nFrom: a@b.test\r\nSubject: Quarterly report ready?\r\n\r\nyes\r\n',
+  );
+  const data = await ingest([source('chat.mbox', box)]);
+  expect(data.files).toMatchObject([{ status: 'skipped', name: 'chat.mbox > mail 1' }]);
+});

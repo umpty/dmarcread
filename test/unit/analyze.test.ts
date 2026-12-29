@@ -196,9 +196,11 @@ test('a gap of more than three days is named with what to do, a shorter one is n
   const long = await facts({ skip: skip(5, 9) });
   expect(long.facts.gaps).toHaveLength(1);
   const step = answerOf(long.facts, long.now).steps[0];
-  expect(step?.text).toBe('1 gap without any report, the longest 5 days after 5 November 2026');
+  expect(step?.text).toBe(
+    '1 stretch of more than 3 days without any report, the longest 5 days after 5 November 2026',
+  );
   expect(step?.action).toBe(
-    'Add the reports of those days to the folder, or choose a period that starts after the gap.',
+    'If your domain sent no mail then, nothing is missing: choose a period that starts after it. If reports are missing, add them to the folder.',
   );
 });
 
@@ -211,7 +213,7 @@ test('a day that one receiver missed is covered by the others', async () => {
 test('one receiver is not enough, a receiver that reported for a short time does not count', async () => {
   const one = await facts({ receivers: ['receiver-a.test'] });
   expect(answerOf(one.facts, one.now).steps[0]?.text).toBe(
-    '1 receiver reported on at least half of the period and 2 are needed',
+    '1 receiver reported on at least half of the days with reports and 2 are needed',
   );
   const skip = new Set(Array.from({ length: 20 }, (_, number) => `receiver-b.test:${number}`));
   const brief = await facts({ receivers: ['receiver-a.test', 'receiver-b.test'], skip });
@@ -220,15 +222,15 @@ test('one receiver is not enough, a receiver that reported for a short time does
 
 test('little mail is enough when it covers sixty days, and not when it covers fourteen', async () => {
   const little = await facts({ days: 14, forger: false });
-  const few = { ...little.facts, messages: 99 };
+  const few = { ...little.facts, messages: 99, aligned: 99 };
   expect(answerOf(few, little.now).steps[0]?.text).toBe(
-    'Only 99 messages in 14 days: too few to see every sender',
+    'Only 99 messages of yours pass in 14 days: too few to see every sender',
   );
   const regular = little.facts.receivers.map((receiver) => ({ ...receiver, covered: 61 * day }));
-  const long = { ...little.facts, messages: 30, span: 61 * day, receivers: regular };
+  const long = { ...little.facts, messages: 30, aligned: 30, span: 61 * day, receivers: regular };
   expect(answerOf(long, little.now).steps).toEqual([]);
-  const short = { ...little.facts, messages: 29, span: 61 * day, receivers: regular };
-  expect(answerOf(short, little.now).steps[0]?.text).toMatch(/^Only 29 messages/);
+  const short = { ...little.facts, messages: 29, aligned: 29, span: 61 * day, receivers: regular };
+  expect(answerOf(short, little.now).steps[0]?.text).toMatch(/^Only 29 messages of yours pass/);
 });
 
 test('a file that should hold reports and could not be read is named, and so is an old report', async () => {
@@ -297,7 +299,7 @@ test('the days, addresses and failing days of a sender are counted', async () =>
     days: 30,
     failingDays: 30,
     failing: 270,
-    topAddresses: expect.arrayContaining([expect.stringMatching(/^203\.0\.113\./)]),
+    addressList: expect.arrayContaining([expect.stringMatching(/^203\.0\.113\./)]),
   });
   expect(found.addressRows[0]).toMatchObject({ ip: '192.0.2.10' });
   expect(found.addressesTotal).toBe(13);
@@ -325,7 +327,9 @@ test('periods of no length, long periods and testing mode are doubts of the answ
   if (found === undefined) {
     throw new Error('no domain');
   }
-  const doubts = answerOf(found, start + 6 * day).doubts.join('\n');
+  const doubts = answerOf(found, start + 6 * day)
+    .doubts.map((doubt) => doubt.text)
+    .join('\n');
   expect(doubts).toMatch(/1 report cover more than two days, so they do not count as time covered/);
   expect(doubts).toMatch(/1 report state a period of no length/);
   expect(doubts).toMatch(/testing mode/);
@@ -344,7 +348,7 @@ test('the choices of the user change the answer and the first line keeps countin
   const answer = answerOf(found, now, [], choices);
   expect(answer.state).toBe('ready');
   expect(answer.line).toBe(
-    '900 of 6,255 messages in these reports would be refused, 900 of them from senders you ticked as not yours',
+    '900 of 6,255 messages in these reports would be refused, 900 of them from senders you decided about',
   );
   expect(answer.title).toBe('Ready for p=reject, if the 2 senders you ticked are not yours');
 });
@@ -367,7 +371,7 @@ test('one report of a long period cannot make the time covered, nor a receiver t
   expect(found.longPeriods).toBe(1);
   expect(found.span).toBe(14 * day - 1);
   expect(answerOf(found, found.end + 3600).steps.map((step) => step.text)).toContain(
-    '1 receiver reported on at least half of the period and 2 are needed',
+    '1 receiver reported on at least half of the days with reports and 2 are needed',
   );
 });
 

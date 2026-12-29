@@ -55,7 +55,7 @@ body {
 .intake {
   display: grid;
   gap: var(--space-4);
-  max-inline-size: 48rem;
+  max-inline-size: 52rem;
 }
 
 .intake h1 {
@@ -179,24 +179,21 @@ body {
 }
 
 [data-part="line"] {
-  font-size: var(--text-large);
-  line-height: var(--line-heading);
+  color: var(--text-muted);
 }
 
 [data-part="count"] {
-  display: block;
+  margin-inline-end: var(--space-2);
   font-family: var(--font-code);
-  font-size: var(--text-figure);
   font-weight: var(--weight-strong);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.04em;
-  line-height: 1;
 }
 
 [data-part="title"] {
   padding-inline-start: var(--space-3);
   border-inline-start: var(--space-1) solid var(--accent);
-  font-size: var(--text-large);
+  font-size: var(--text-title);
+  text-wrap: balance;
   font-weight: var(--weight-strong);
   line-height: var(--line-heading);
   overflow-wrap: anywhere;
@@ -232,9 +229,7 @@ body {
 }
 
 [data-part="period"] button[aria-pressed="true"] {
-  border-color: var(--text);
-  background: var(--accent);
-  color: var(--text-on-accent);
+  border: var(--border-thick) solid var(--text);
   font-weight: var(--weight-strong);
 }
 
@@ -286,11 +281,19 @@ body {
   justify-items: start;
 }
 
-[data-part="rare"] label {
+[data-part="rare"] label,
+[data-part="ask"] {
   display: flex;
-  align-items: start;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-3);
   min-block-size: var(--size-5);
+}
+
+input[type="checkbox"] {
+  flex: none;
+  inline-size: var(--size-2);
+  block-size: var(--size-2);
+  margin: 0;
 }
 
 [data-part="keys"] {
@@ -330,12 +333,6 @@ body {
   opacity: 0;
   inset: 0;
   cursor: pointer;
-}
-
-[data-part="ask"] {
-  display: flex;
-  align-items: start;
-  gap: var(--space-2);
 }
 
 [data-part="rare"],
@@ -460,4 +457,18 @@ tbody tr:last-child td {
     grid-column: 2;
     grid-row: 1 / span 3;
   }
+}
+
+[data-part="domain"] > :not(details) {
+  max-inline-size: 52rem;
+}
+
+[data-part="when"] {
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+
+[data-part="more"] h3 {
+  margin-block: var(--space-4) var(--space-2);
+  font-size: var(--text-body);
 }

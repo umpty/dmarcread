@@ -4,15 +4,30 @@ import type { Choices } from '../../src/answer.ts';
 import { ingest } from '../../src/ingest.ts';
 import { type State, show } from '../../src/render.ts';
 import { aligned, bytes, scenario, source, xml } from '../support/generate.ts';
+import { now, sets } from '../support/sets.ts';
+
+async function renderSet(key: string): Promise<Awaited<ReturnType<typeof render>>> {
+  const files = sets[key] ?? [];
+  return render(
+    files.map(
+      ([name, text]): Parameters<typeof source> => [
+        name,
+        Uint8Array.from(new TextEncoder().encode(text)),
+      ],
+    ),
+    now,
+  );
+}
 
 async function render(
   files: Parameters<typeof source>[],
+  at = Math.floor(Date.now() / 1000),
 ): Promise<{ root: HTMLElement; choices: Map<string, Choices>; state: State }> {
   const root = document.createElement('div');
   document.body.append(root);
   const views = analyzeViews(await ingest(files.map((args) => source(...args))));
   const state: State = { days: views[0]?.days ?? 0, choices: new Map() };
-  show(root, views, state, Math.floor(Date.now() / 1000));
+  show(root, views, state, at);
   return { root, choices: state.choices, state };
 }
 
@@ -51,9 +66,7 @@ test('a table shows the first rows and the rest on request, and a long value is 
     headerFrom: `h${'x'.repeat(100)}${number}.example.com`,
   }));
   const { root } = await render([['a.xml', bytes(xml({ rows }))]]);
-  const records = [...root.querySelectorAll('details')].find(
-    (element) => element.querySelector('summary')?.textContent === 'Records',
-  );
+  const records = root.querySelector('[aria-label="Records"]')?.closest('[data-part="block"]');
   expect(records?.querySelectorAll('tbody tr')).toHaveLength(200);
   expect(records?.querySelector('td[title]')?.textContent?.endsWith('...')).toBe(true);
   const more = [...(records?.querySelectorAll('button') ?? [])].find(
@@ -100,14 +113,14 @@ test('the percentage of aligned mail is never rounded up to all or down to none'
     ],
   ]);
   const cells = (name: string) =>
-    [...(root.querySelector('tbody')?.querySelectorAll('tr') ?? [])].find((row) =>
+    [...(root.querySelectorAll('[data-part="senders"] > li') ?? [])].find((row) =>
       row.textContent?.startsWith(name),
     )?.textContent ?? '';
-  expect(cells('example.com')).toContain('99.9 %');
-  expect(cells('late.example.com')).toContain('99.9 %');
+  expect(cells('example.com')).toContain('(0.1 %)');
+  expect(cells('late.example.com')).toContain('(0.1 %)');
 });
 
-test('a sender is marked as not yours with the radio button, and the answer follows', async () => {
+test('a sender is decided with the keys, and the answer follows', async () => {
   const { files } = await scenario({
     provider: true,
     from: Math.floor(Date.now() / 1000 / 86400) * 86400 - 31 * 86400,
@@ -120,17 +133,61 @@ test('a sender is marked as not yours with the radio button, and the answer foll
   expect(root.querySelector('[data-part="line"]')?.textContent).toBe(
     '900 of 6,255 messages in these reports would be refused',
   );
-  const radio = () =>
-    root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]');
-  radio()?.focus();
-  radio()?.click();
+  const radio = (label: string) =>
+    root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  radio('Not mine: provider.test')?.focus();
+  radio('Not mine: provider.test')?.click();
   expect(choices.get('example.com')?.decided.get('provider.test')).toBe('notMine');
   expect(root.querySelector('[data-part="line"]')?.textContent).toBe(
-    '900 of 6,255 messages in these reports would be refused, 630 of them from senders you ticked as not yours',
+    '900 of 6,255 messages in these reports would be refused, 630 of them from senders you decided about',
   );
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Not mine: provider.test');
-  root.querySelector<HTMLInputElement>('input[aria-label="Mine: provider.test"]')?.click();
-  expect(state()).toBe('decide');
+  expect(document.activeElement?.getAttribute('data-key')).toBe('notMine-provider.test');
+  radio('Not mine: 203.0.113.0/24, unknown')?.click();
+  expect(state()).toBe('rare');
+  radio('Still to do: provider.test')?.click();
+  expect(state()).toBe('repair');
+});
+
+test('the second question is shown when a sender that looks like yours is not mine, and a new choice clears the answer to it', async () => {
+  const { root, choices } = await renderSet('15 strict, From subdomain signed by main domain');
+  const radio = (label: string) =>
+    root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  expect(root.querySelector('[data-part="ask"]')).toBeNull();
+  radio('Not mine: example.com')?.click();
+  const ask = root.querySelector('[data-part="ask"]');
+  expect(ask?.textContent).toContain(
+    'Ask again: it is under your own domain. I am sure it is not mine',
+  );
+  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('decide');
+  root.querySelector<HTMLInputElement>('input[aria-label^="I am sure"]')?.click();
+  expect(choices.get('example.com')?.sure.has('example.com')).toBe(true);
+  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('rare');
+  radio('Still to do: example.com')?.click();
+  expect(choices.get('example.com')?.sure.has('example.com')).toBe(false);
+  radio('Not mine: example.com')?.click();
+  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('decide');
+});
+
+test('the doubts are on the page, each with its step', async () => {
+  const { root } = await renderSet(
+    '20 receiver reuses its report id for a second part, that part has the failures',
+  );
+  const doubts = root.querySelector('[data-part="doubts"]');
+  expect(doubts?.textContent).toContain('share an id with another report and hold other contents');
+  expect(doubts?.textContent).toContain('remove it from the folder and read again.');
+});
+
+test('the focus stays on the box that was ticked and on the button of the period', async () => {
+  const { root } = await renderSet('01 control, all aligned');
+  const box = root.querySelector<HTMLInputElement>('[data-key="rare-2"]');
+  box?.focus();
+  box?.click();
+  expect(document.activeElement?.getAttribute('data-key')).toBe('rare-2');
+  expect(root.querySelector<HTMLInputElement>('[data-key="rare-2"]')?.checked).toBe(true);
+  const button = root.querySelector<HTMLButtonElement>('[data-key="period-0"]');
+  button?.focus();
+  button?.click();
+  expect(document.activeElement?.getAttribute('data-key')).toBe('period-0');
 });
 
 test('the questions about rarely sent mail and the senders are all on the page, whole', async () => {
@@ -190,9 +247,7 @@ test('a table is saved as CSV through a download, and the address is released af
     return 'blob:test';
   });
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-  const records = [...root.querySelectorAll('details')].find(
-    (element) => element.querySelector('summary')?.textContent === 'Records',
-  );
+  const records = root.querySelector('[aria-label="Records"]')?.closest('[data-part="block"]');
   [...(records?.querySelectorAll('button') ?? [])]
     .find((button) => button.textContent === 'Save CSV')
     ?.click();
