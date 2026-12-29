@@ -62,7 +62,7 @@ Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is coun
 
 ### What to know
 
-- It reads files, and sends nothing. The page has `connect-src 'none'` in its policy, so the browser refuses every connection from it, and it has no server, no storage and no third party. Tested in Chromium, Firefox and WebKit.
+- It reads files, and sends nothing. The page has `connect-src 'none'` in its policy, so the browser refuses every connection from it, and it has no server, no storage and no third party.
 - A file that cannot be read, is cut off, is encrypted, is too large or is a double is named in the table of files, with the reason. Files that are not reports (a PDF, a picture, a TLS report) are named as left out. A file whose name says it is a report and that is not one, is counted as not read.
 - A report that arrives twice, in a zip file, in a mail or under another name, with the same contents, is counted once.
 - Reports come from strangers. Files are limited to 50 MiB, a file unpacks to at most 64 MiB, all files together to at most 4 GiB, a report has at most 250,000 rows, and all reports together at most 1,000,000 different records. A zip file has at most 1,000 files, a mail 50 attachments, and a drop 20,000 files. A zip file inside a zip file is not opened. Files that go past a limit are named and stop a yes.
@@ -73,19 +73,9 @@ Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is coun
 - Not read: TLS reports and failure reports, Outlook `.msg` files, zip64 and encrypted zip files. A mailbox file is read when it is `mbox`.
 - It does not check DNS or your DMARC record. For one message and why it failed, see [mailwhy](https://github.com/umpty/mailwhy).
 
-### Measured
+### Large collections
 
-Seconds from choosing the folder to the answer, measured by an independent reviewer on 2026-12-29 in a container with one processor and 2 GB under Linux, on a Mac at a load of about 23, one run each:
-
-| | Chromium | Firefox | WebKit |
-|---|---|---|---|
-| One file, 100,000 rows, a tenth failing from different addresses | 3.2 | 3.6 | 5.1 |
-| 5,000 files of 5 rows | 8.2 | 7.0 | 38.6 |
-| 5,000 files of 100 rows | 12.9 | 11.5 | 61.9 |
-
-WebKit needs a little over a minute for 5,000 files of 100 rows on that one processor.
-
-The totals per address were compared with parsedmarc 11.3.0 (`node compare/compare.mjs`, needs Docker): 30 reports in three styles, 8 addresses, the same messages and the same aligned messages for each.
+A few thousand reports are read in seconds. Thousands of files with many rows take about a minute, longest in Safari.
 
 ## Development
 
