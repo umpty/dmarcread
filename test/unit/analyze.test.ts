@@ -44,8 +44,9 @@ test('every number is the one that the generator wrote', async () => {
 test('a month of mail that all passes, with a forger spread over many addresses, is ready, and says how much was read', async () => {
   const { facts: found, now } = await facts();
   const answer = decide(found, now, 0);
-  expect(answer.ready).toBe(true);
-  expect(answer.title).toBe('Ready for p=reject');
+  expect(answer.clear).toBe(true);
+  expect(answer.title).toBe('270 messages of 5,625 in these reports would be refused');
+  expect(answer.title).not.toMatch(/ready/i);
   expect(answer.covered).toBe('1 to 30 November 2026, 90 reports from 3 receivers, 5,625 messages');
   expect(answer.notes.join('\n')).toMatch(/Not in these reports: receivers that send none/);
   expect(answer.notes.join('\n')).toMatch(/Failing and not counted.*1 sender, 270 messages/);
@@ -54,8 +55,8 @@ test('a month of mail that all passes, with a forger spread over many addresses,
 test('a sender that signs as itself stops it, and the note says what to do', async () => {
   const { facts: found, now } = await facts({ provider: true });
   const answer = decide(found, now, 0);
-  expect(answer.ready).toBe(false);
-  expect(answer.title).toBe('Not ready for p=reject');
+  expect(answer.clear).toBe(false);
+  expect(answer.title).toBe('900 messages of 6,255 in these reports would be refused');
   expect(answer.reasons).toEqual(['1 sender fails: provider.test']);
   const provider = found.groups.find((group) => group.sender === 'provider.test');
   expect(provider).toMatchObject({
@@ -68,7 +69,7 @@ test('a sender that signs as itself stops it, and the note says what to do', asy
 
 test('a sender that appears on one day only still stops it when something passes for it', async () => {
   const { facts: found, now } = await facts({ provider: 13 });
-  expect(decide(found, now, 0).ready).toBe(false);
+  expect(decide(found, now, 0).clear).toBe(false);
 });
 
 test('a sender of which nothing passes, from one address on one day, is not counted but is named', async () => {
@@ -76,7 +77,7 @@ test('a sender of which nothing passes, from one address on one day, is not coun
     extra: (_, number) => (number === 13 ? [failing('198.51.100.250')] : []),
   });
   const answer = decide(found, now, 0);
-  expect(answer.ready).toBe(true);
+  expect(answer.clear).toBe(true);
   expect(answer.notes.join('\n')).toMatch(
     /Failing and not counted.*2 senders, 297 messages.*fixed first/,
   );
@@ -91,7 +92,7 @@ test('one address that fails on most days stops it, and so does a network of whi
   const half = await facts({
     extra: (_, number) => (number % 2 === 0 ? [failing('198.51.100.250', 2)] : []),
   });
-  expect(decide(half.facts, half.now, 0).ready).toBe(true);
+  expect(decide(half.facts, half.now, 0).clear).toBe(true);
   const mixed = await facts({
     extra: (_, number) =>
       number === 3
@@ -101,7 +102,7 @@ test('one address that fails on most days stops it, and so does a network of whi
           ]
         : [],
   });
-  expect(decide(mixed.facts, mixed.now, 0).ready).toBe(false);
+  expect(decide(mixed.facts, mixed.now, 0).clear).toBe(false);
 });
 
 test('thirteen days are not enough and fourteen are', async () => {
@@ -110,7 +111,7 @@ test('thirteen days are not enough and fourteen are', async () => {
     'The reports cover 13 days and 14 days are needed',
   );
   const fourteen = await facts({ days: 14 });
-  expect(decide(fourteen.facts, fourteen.now, 0).ready).toBe(true);
+  expect(decide(fourteen.facts, fourteen.now, 0).clear).toBe(true);
 });
 
 test('a day without any report is a gap', async () => {
@@ -120,7 +121,7 @@ test('a day without any report is a gap', async () => {
   const { facts: found, now } = await facts({ skip });
   expect(found.gaps).toHaveLength(1);
   const answer = decide(found, now, 0);
-  expect(answer.ready).toBe(false);
+  expect(answer.clear).toBe(false);
   expect(answer.reasons.join()).toMatch(
     /1 gap without any report, the longest 24 hours after 5 November 2026/,
   );
@@ -129,7 +130,7 @@ test('a day without any report is a gap', async () => {
 test('a day that one receiver missed is covered by the others', async () => {
   const { facts: found, now } = await facts({ skip: new Set(['receiver-a.test:5']) });
   expect(found.gaps).toEqual([]);
-  expect(decide(found, now, 0).ready).toBe(true);
+  expect(decide(found, now, 0).clear).toBe(true);
 });
 
 test('one receiver is not enough, a receiver that reported for a short time does not count, and neither does little mail', async () => {
@@ -164,7 +165,7 @@ test('reports that are old are not an answer for today', async () => {
 test('a sender that is marked as not yours is left out, and the answer says so', async () => {
   const { facts: found, now } = await facts({ provider: true });
   const answer = decide(found, now, 0, new Set(['provider.test']));
-  expect(answer.ready).toBe(true);
+  expect(answer.clear).toBe(true);
   expect(answer.notes.join('\n')).toMatch(
     /Left out because you said they are not yours: provider\.test/,
   );
@@ -174,11 +175,11 @@ test('a sender that is marked as not yours is left out, and the answer says so',
 test('when p=reject is already set the answer says so', async () => {
   const set = await facts({ spec: { p: 'reject' } });
   expect(decide(set.facts, set.now, 0).title).toBe(
-    'p=reject is already set, and nothing of yours fails',
+    'p=reject is already set. 270 messages of 5,625 in these reports would be refused',
   );
   const bad = await facts({ spec: { p: 'reject' }, provider: true });
   expect(decide(bad.facts, bad.now, 0).title).toBe(
-    'p=reject is already set. Not ready for p=reject',
+    'p=reject is already set. 900 messages of 6,255 in these reports would be refused',
   );
 });
 
@@ -191,12 +192,12 @@ test('mail that fails with a reason that the receiver names is counted apart and
   for (const reason of ['mailing_list', 'trusted_forwarder', 'local_policy']) {
     const { facts: found, now } = await facts({ extra: () => [row(reason)] });
     expect(found.explained, reason).toBe(360);
-    expect(decide(found, now, 0).ready, reason).toBe(true);
+    expect(decide(found, now, 0).clear, reason).toBe(true);
   }
   for (const reason of ['sampled_out', 'other']) {
     const { facts: found, now } = await facts({ extra: () => [row(reason)] });
     expect(found.explained, reason).toBe(0);
-    expect(decide(found, now, 0).ready, reason).toBe(false);
+    expect(decide(found, now, 0).clear, reason).toBe(false);
   }
 });
 
@@ -248,7 +249,7 @@ test('a network that has both aligned and failing mail says so', async () => {
           ]
         : [],
   });
-  expect(decide(found, now, 0).ready).toBe(false);
+  expect(decide(found, now, 0).clear).toBe(false);
   expect(
     found.groups.find((group) => group.sender === '198.51.100.0/24, unknown')?.alignedEver,
   ).toBe(true);
@@ -458,7 +459,7 @@ test('the time to analyze grows with the number of records, not with its square'
     return performance.now() - started;
   };
   run(2000);
-  const best = (count: number) => Math.min(...Array.from({ length: 5 }, () => run(count)));
+  const best = (count: number) => Math.min(...Array.from({ length: 9 }, () => run(count)));
   const small = best(15_000);
   const large = best(60_000);
   expect(large / small).toBeLessThan(10);

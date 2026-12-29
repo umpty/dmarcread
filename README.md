@@ -18,7 +18,7 @@ Save the report mails of a few weeks into one folder, the attachments as they ca
 
 ```
 example.com   1 to 24 November 2026, 72 reports from 3 receivers, 4,788 messages
-Not ready for p=reject
+720 messages of 4,788 in these reports would be refused
   1 sender fails: provider.test
 
 Sender                     Messages  Aligned
@@ -30,22 +30,21 @@ news.example.com                360    100 %
 
 The page shows this as a heading with the reasons below it and a table of senders. Under it are tables per day, per address, the records as they were reported, the reports with who sent them, and every file with what became of it. Each table can be saved as CSV. A sender that fails and is not yours has a box to tick, and the answer follows.
 
-### When it says yes
+### What it says
 
-A yes needs all of these, and the answer writes how much was covered next to it:
+For now the page does not say "ready". The first line says how many of the messages in the reports would be refused under p=reject, and the table lists the senders that would be refused. Only you know which of them are yours. A tick on "Not mine" leaves a sender out of the reasons below it and the line at the top still counts it.
+
+Under the line are the reasons that the reports are not enough yet. Each is a minimum of evidence and not a promise:
 
 | Needed | Why |
 |---|---|
-| The reports cover at least 14 days, without a day that has no report | Mail that is sent weekly or at the end of a month is in it |
+| The reports cover at least 14 days, without a day that has no report | A shorter time shows too little. Mail that is sent monthly or yearly can still be missing from 14 days, and from 30 |
 | At least 100 messages | A few messages say nothing |
 | Two receivers that reported on at least half of the period | One report cannot decide, and anybody can send one |
 | Every file that should hold a report could be read | A file that failed may be the one with the failure |
 | The newest report is at most 14 days old | The answer is for today |
-| No sender that fails and either signs or passes SPF as another domain, has some mail aligned, or fails from one address on most days | These are the senders that real mail comes from |
 
-A sender of which nothing passes and that is spread over many addresses, or was seen on few days, is named and not counted. It is most likely forged. If one of them is yours, it has to be fixed first.
-
-Mail that a receiver explains with `mailing_list`, `trusted_forwarder` or `local_policy` is counted apart and does not stop a yes.
+Mail that a receiver explains with `mailing_list`, `trusted_forwarder` or `local_policy` is counted apart.
 
 ### What it cannot know
 

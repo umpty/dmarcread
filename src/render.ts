@@ -138,7 +138,7 @@ function list(items: readonly string[]): HTMLElement | false {
 function verdict(answer: Answer): HTMLElement {
   return h(
     'div',
-    { 'data-part': 'verdict', 'data-state': answer.ready ? 'ready' : 'stopped', role: 'status' },
+    { 'data-part': 'verdict', 'data-state': answer.clear ? 'open' : 'stopped', role: 'status' },
     h('p', { 'data-part': 'title' }, safe(answer.title, 400)),
     list(answer.reasons.map((reason) => reason)),
   );

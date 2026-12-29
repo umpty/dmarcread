@@ -90,7 +90,7 @@ export type Result = {
 };
 
 export type Answer = {
-  readonly ready: boolean;
+  readonly clear: boolean;
   readonly title: string;
   readonly covered: string;
   readonly reasons: readonly string[];
@@ -552,12 +552,19 @@ export function decide(
   if (facts.testing === 'y') {
     notes.push('The record is in testing mode (t=y)');
   }
-  const already = facts.p === 'reject';
-  const ready = reasons.length === 0;
-  const title = ready
-    ? already
-      ? 'p=reject is already set, and nothing of yours fails'
-      : 'Ready for p=reject'
-    : `${already ? 'p=reject is already set. ' : ''}Not ready for p=reject`;
-  return { ready, title, covered, reasons, notes };
+  const refusedGroups = facts.groups.filter((group) => group.failing > 0);
+  const refused = refusedGroups.reduce((sum, group) => sum + group.failing, 0);
+  notes.unshift(
+    refusedGroups.length === 0
+      ? 'No sender with refused mail in these reports. This is not a yes: see below what the reports cannot show'
+      : `Would be refused: ${refusedGroups
+          .slice(0, 8)
+          .map((group) => `${group.sender} (${group.failing.toLocaleString('en')})`)
+          .join(
+            ', ',
+          )}${refusedGroups.length > 8 ? ' and more' : ''}. Only you know which of these are yours`,
+  );
+  const clear = reasons.length === 0;
+  const title = `${facts.p === 'reject' ? 'p=reject is already set. ' : ''}${plural(refused, 'message')} of ${facts.messages.toLocaleString('en')} in these reports would be refused`;
+  return { clear, title, covered, reasons, notes };
 }
