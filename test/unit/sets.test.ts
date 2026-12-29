@@ -596,7 +596,9 @@ test('a network with a subdomain of the owner in From stays out of a group', asy
   const { answer } = await run(
     'Q04 own network with pay.example.com in From, many days with few messages, between three strangers',
   );
-  const own = answer.senders.find((view) => view.group.fromDomains.includes('pay.example.com'));
+  const own = answer.senders.find((view) =>
+    view.group.fromDomains.some((name) => name === 'pay.example.com'),
+  );
   expect(own?.members).toEqual([]);
   expect(answer.senders.find((view) => view.members.length > 0)?.members).toHaveLength(3);
 });
