@@ -64,29 +64,6 @@ a:hover {
   font-size: var(--text-heading);
 }
 
-.field {
-  display: grid;
-}
-
-.field > * {
-  grid-area: 1 / 1;
-}
-
-.field > label,
-.field > [role="status"] {
-  z-index: var(--layer-raised);
-  align-self: start;
-  padding: var(--space-4) var(--space-5);
-  color: var(--text-on-accent);
-  font-size: var(--text-small);
-  pointer-events: none;
-}
-
-.field > [role="status"] {
-  justify-self: end;
-}
-
-.field > input,
 .action {
   inline-size: 100%;
   min-inline-size: 0;
@@ -94,29 +71,18 @@ a:hover {
   border-radius: var(--radius-large);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-size: var(--text-title);
+  font-size: var(--text-large);
   line-height: var(--line-heading);
+  cursor: pointer;
   transition: background-color var(--duration-leave) var(--ease-leave);
-}
-
-.field > input {
-  padding: var(--space-7) calc(var(--space-5) - var(--border-thick)) var(--space-4);
-  caret-color: currentcolor;
-  text-overflow: ellipsis;
-}
-
-.field > input::placeholder {
-  color: var(--text-on-accent-muted);
-  opacity: 1;
 }
 
 .action {
   display: block;
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-4) var(--space-5);
   text-decoration: none;
 }
 
-.field > input:hover,
 .action:hover {
   background: var(--accent-hover);
   transition: background-color var(--duration-enter) var(--ease-enter);

@@ -1,5 +1,10 @@
-import { greet } from './greet.ts';
-import { loadSettings, saveSettings } from './settings.ts';
+import type { Result } from './analyze.ts';
+import { dropped, picked } from './files.ts';
+import { type Choices, show } from './render.ts';
+import type { Input } from './run.ts';
+import { trusted } from './trusted.ts';
+import type { Message } from './work.ts';
+import address from './work.ts?worker&url';
 
 function find<T extends Element>(selector: string, type: new () => T): T {
   const element = document.querySelector(selector);
@@ -9,22 +14,79 @@ function find<T extends Element>(selector: string, type: new () => T): T {
   return element;
 }
 
-const field = find('#name', HTMLInputElement);
-const title = find('#title', HTMLHeadingElement);
-const greeting = find('#greeting', HTMLOutputElement);
-const notice = find('#notice', HTMLParagraphElement);
+const results = find('#results', HTMLElement);
+const status = find('#status', HTMLOutputElement);
+const intake = find('#intake', HTMLElement);
+const stop = find('#stop', HTMLButtonElement);
+const folder = find('#folder', HTMLInputElement);
+const files = find('#files', HTMLInputElement);
 
-const longFrom = 20;
+let worker: Worker | undefined;
 
-function show(): void {
-  greeting.value = greet(field.value.trim() || field.placeholder);
-  title.toggleAttribute('data-long', greeting.value.length > longFrom);
+function finish(text: string): void {
+  worker?.terminate();
+  worker = undefined;
+  stop.hidden = true;
+  intake.removeAttribute('aria-busy');
+  status.value = text;
 }
 
-field.value = loadSettings().name;
-show();
+function start(inputs: readonly Input[]): void {
+  worker?.terminate();
+  results.replaceChildren();
+  if (inputs.length === 0) {
+    status.value = 'No files';
+    return;
+  }
+  stop.hidden = false;
+  intake.setAttribute('aria-busy', 'true');
+  status.value = `Reading 0 of ${inputs.length.toLocaleString('en')}`;
+  const own = new Worker(trusted.createScriptURL(address), { type: 'module' });
+  worker = own;
+  own.addEventListener('message', (event: MessageEvent<Message>) => {
+    const message = event.data;
+    if (message.type === 'progress') {
+      status.value = `Reading ${message.done.toLocaleString('en')} of ${message.total.toLocaleString('en')}`;
+    } else if (message.type === 'done') {
+      finish('');
+      display(message.result);
+    } else {
+      finish(`Failed: ${message.message}`);
+    }
+  });
+  own.addEventListener('error', () => finish('The reader stopped'));
+  own.postMessage(inputs);
+}
 
-field.addEventListener('input', () => {
-  show();
-  notice.textContent = saveSettings({ name: field.value.trim() }) ? '' : 'Not saved';
+function display(result: Result): void {
+  const choices: Choices = new Map();
+  show(results, result, choices, Math.floor(Date.now() / 1000));
+}
+
+stop.addEventListener('click', () => finish('Stopped'));
+find('#choose-folder', HTMLButtonElement).addEventListener('click', () => folder.click());
+find('#choose-files', HTMLButtonElement).addEventListener('click', () => files.click());
+for (const input of [folder, files]) {
+  input.addEventListener('change', () => {
+    if (input.files !== null) {
+      start(picked(input.files));
+    }
+    input.value = '';
+  });
+}
+
+const target = find('#drop', HTMLElement);
+target.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  target.setAttribute('data-over', '');
+});
+target.addEventListener('dragleave', () => target.removeAttribute('data-over'));
+target.addEventListener('drop', (event) => {
+  event.preventDefault();
+  target.removeAttribute('data-over');
+  if (event.dataTransfer !== null) {
+    dropped(event.dataTransfer.items).then(start, (error: unknown) =>
+      finish(`Failed: ${error instanceof Error ? error.message : 'unknown error'}`),
+    );
+  }
 });
