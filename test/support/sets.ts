@@ -430,6 +430,68 @@ const third: Record<string, Pair[]> = {
             },
       ),
     ]),
+  'S1 own shop and payroll fail on one server, only the shop is repaired and seen again': month(
+    (d) => [
+      ...(d < 14
+        ? [none('198.51.100.40', 10)]
+        : [row('198.51.100.40', 10, 'pass', 'pass', { dkim: [['example.com', 'pass']] })]),
+      ...(d === 3 ? [none('198.51.100.40', 25, { from: 'pay.example.com' })] : []),
+    ],
+  ),
+  'S2 the same with one From: invoices fail once from a new server, daily mail moves to it later':
+    month((d) =>
+      d === 3
+        ? [none('198.51.100.40', 40)]
+        : d > 10
+          ? [row('198.51.100.40', 10, 'pass', 'pass', { dkim: [['example.com', 'pass']] })]
+          : [],
+    ),
+  'S6 clean repair': month((d) => [
+    row('198.51.100.40', 5, d < 14 ? 'fail' : 'pass', 'fail', {
+      dkim: [['invoice.test', 'pass'], ...(d < 14 ? [] : [['example.com', 'pass'] as const])],
+    }),
+  ]),
+  'T1 three From domains fail at one address, all three are repaired': month((d) =>
+    ['example.com', 'pay.example.com', 'hr.example.com'].map((from) =>
+      row('198.51.100.40', 4, d < 14 ? 'fail' : 'pass', 'fail', {
+        from,
+        dkim: [['invoice.test', 'pass'], ...(d < 14 ? [] : [['example.com', 'pass'] as const])],
+      }),
+    ),
+  ),
+  'T2 three From domains fail at one address, two are repaired and the third is never seen again':
+    month((d) => [
+      ...['example.com', 'pay.example.com'].map((from) =>
+        row('198.51.100.40', 4, d < 14 ? 'fail' : 'pass', 'fail', {
+          from,
+          dkim: [['invoice.test', 'pass'], ...(d < 14 ? [] : [['example.com', 'pass'] as const])],
+        }),
+      ),
+      ...(d === 3
+        ? [
+            row('198.51.100.40', 4, 'fail', 'fail', {
+              from: 'hr.example.com',
+              dkim: [['invoice.test', 'pass']],
+            }),
+          ]
+        : []),
+    ]),
+  'T3 four From domains fail at one address, the fourth is never seen passing': month((d) => [
+    ...['example.com', 'pay.example.com', 'hr.example.com'].map((from) =>
+      row('198.51.100.40', 4, d < 14 ? 'fail' : 'pass', 'fail', {
+        from,
+        dkim: [['invoice.test', 'pass'], ...(d < 14 ? [] : [['example.com', 'pass'] as const])],
+      }),
+    ),
+    ...(d === 3
+      ? [
+          row('198.51.100.40', 4, 'fail', 'fail', {
+            from: 'shop.example.com',
+            dkim: [['invoice.test', 'pass']],
+          }),
+        ]
+      : []),
+  ]),
 };
 export const sets: Readonly<Record<string, Pair[]>> = {
   '01 control, all aligned': month(),

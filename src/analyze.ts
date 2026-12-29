@@ -197,6 +197,7 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
         last: number;
         lastEnd: number;
         from: Set<string>;
+        pairs: Map<string, number>;
         signers: Set<string>;
       }
     >;
@@ -282,9 +283,11 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
         last: 0,
         lastEnd: 0,
         from: new Set<string>(),
+        pairs: new Map<string, number>(),
         signers: new Set<string>(),
       };
       info.lastEnd = Math.max(info.lastEnd, line.end);
+      info.pairs.set(line.headerFrom, Math.max(info.pairs.get(line.headerFrom) ?? 0, line.end));
       info.count += line.count;
       info.first = Math.min(info.first, line.day);
       info.last = Math.max(info.last, line.day);
@@ -332,17 +335,15 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
       for (const line of lines) {
         others.add(line);
       }
-      const before = lines.some((line) => line.day * day < info.lastEnd);
-      const after = lines.filter(
-        (line) =>
-          line.day * day >= info.lastEnd &&
-          (info.from.size === 0 || info.from.has(line.headerFrom)),
-      );
-      if (before || after.length === 0) {
-        proven = false;
-      } else {
-        firstPass = after.reduce((least, line) => Math.min(least, line.day), firstPass);
-        passedCount += after.reduce((sum, line) => sum + line.count, 0);
+      for (const [from, lastEnd] of info.pairs) {
+        const before = lines.some((line) => line.day * day < lastEnd);
+        const after = lines.filter((line) => line.day * day >= lastEnd && line.headerFrom === from);
+        if (before || after.length === 0) {
+          proven = false;
+        } else {
+          firstPass = after.reduce((least, line) => Math.min(least, line.day), firstPass);
+          passedCount += after.reduce((sum, line) => sum + line.count, 0);
+        }
       }
     }
     const otherList = [...others];
