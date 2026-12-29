@@ -46,7 +46,7 @@ const find = (answer: Answer, sender: string) => {
 };
 
 function decided(
-  entries: Record<string, 'repaired' | 'notMine' | 'todo'>,
+  entries: Record<string, 'repaired' | 'tested' | 'notMine' | 'todo'>,
   sure: string[] = [],
   rare = true,
 ): Choices {
@@ -259,7 +259,7 @@ test('a small domain gets one step that it can do, with how long to go on', asyn
     'Only 60 messages of yours pass in 30 days: too few to see every sender',
   );
   expect(small.answer.steps[0]?.action).toMatch(
-    /at this rate 100 messages take about 20 more days, until about 20\d\d-\d\d-\d\d\./,
+    /at this rate 100 messages are reached in about 20 more days, until about 20\d\d-\d\d-\d\d\./,
   );
   expect(small.answer.steps[0]?.action).toMatch(
     /Or send a test mail from each program you use now, use p=quarantine for a month/,
@@ -306,11 +306,15 @@ test('a sender that was repaired is not concluded clean by the page, the user de
     expect(view.open, key).toBe(true);
     expect(view.dates, key).toBe(`${first} to ${last}`);
     expect(answer.state, key).toBe('decide');
-    const repaired = await run(key, { choices: decided({ [sender]: 'repaired' }, [sender]) });
+    const repaired = await run(key, { choices: decided({ [sender]: 'tested' }, [sender]) });
     expect(repaired.answer.title, key).toMatch(
-      /^Ready for p=reject, if the 1 sender you marked as repaired is repaired/,
+      /^Ready for p=reject, if the 1 sender you say you tested is repaired \(your own statement\)/,
     );
-    expect(find(repaired.answer, sender).proposed, key).toMatch(/^2026-1[12]-\d\d$/);
+    expect(find(repaired.answer, sender).proposed, key).toBe('');
+    expect(find(repaired.answer, sender).proof, key).toBe('mixed');
+    expect(find(repaired.answer, sender).mixed, key).toMatch(
+      /^Other mail from here passes \(\d[\d,]* messages since 20\d\d-\d\d-\d\d\)\. These [\d,]+ messages did not: what were they\? Days: 20\d\d-\d\d-\d\d/,
+    );
   }
   const quarterly = await run(
     'N18 quarterly statement, repaired group by a different stream of a subdomain',
@@ -495,7 +499,9 @@ test('the small domain date is the earlier of the two rules', async () => {
   const { answer } = await run('P08 same, 90 days, two receivers', { days: 60 });
   const step = answer.steps[0];
   expect(step?.text).toMatch(/^Only \d+ messages of yours pass in/);
-  expect(step?.action).toMatch(/take about \d+ more days, until about 20\d\d-\d\d-\d\d/);
+  expect(step?.action).toMatch(
+    / (are reached|messages over 60 days are reached) in about \d+ more days, until about 20\d\d-\d\d-\d\d/,
+  );
   const days = Number(/about (\d+) more days/.exec(step?.action ?? '')?.[1]);
   expect(days).toBeLessThan(20);
 });
@@ -516,4 +522,99 @@ test('mail that passed before the last failure is no proof of a repair', async (
   const view = find(answer, 'invoice.test');
   expect(view.proposed).toBe('');
   expect(view.passed).toBe(0);
+});
+
+test('when other mail of the sender passes, the page says so and does not claim proof', async () => {
+  for (const key of [
+    'R1 invoices from the own server fail on 1 December, only other mail of that server passes later',
+    'R2 same address, payroll with From pay.example.com fails on 1 December, other From passes later',
+    'R3 monthly campaign of the newsletter fails, its daily mail passes from another address',
+    'R7 two programs behind one service, one repaired, the other has not sent since',
+  ]) {
+    const { answer } = await run(key);
+    const view = answer.senders.find((item) => item.refused > 0 && item.group.addresses > 0);
+    expect(view?.proof, key).toBe('mixed');
+    expect(view?.proposed, key).toBe('');
+    expect(view?.passed, key).toBe(0);
+    expect(view?.mixed, key).toMatch(
+      /^Other mail from here passes \([\d,]+ messages since 20\d\d-\d\d-\d\d\)\. These [\d,]+ messages did not: what were they\? Days: 20\d\d-\d\d-\d\d/,
+    );
+  }
+  const r1 = await run(
+    'R1 invoices from the own server fail on 1 December, only other mail of that server passes later',
+  );
+  expect(find(r1.answer, '192.0.2.0/24, unknown').mixed).toMatch(/Days: 2026-12-01\.$/);
+});
+
+test('only a sender of which everything failed before and everything passed after has proof', async () => {
+  const fixed = await run('18 service failed until day 9, fixed after');
+  expect(find(fixed.answer, 'invoice.test')).toMatchObject({
+    proof: 'proven',
+    proposed: '2026-12-08',
+  });
+  const never = await run(
+    'P01 service "repaired" by the owner on 20 Dec, still failing yesterday, nothing passes since',
+  );
+  expect(find(never.answer, 'invoice.test').proof).toBe('unseen');
+  const tested = await run(
+    'R1 invoices from the own server fail on 1 December, only other mail of that server passes later',
+    {
+      choices: decided({ '192.0.2.0/24, unknown': 'tested' }, ['192.0.2.0/24, unknown']),
+    },
+  );
+  expect(tested.answer.title).toBe(
+    'Ready for p=reject, if the 1 sender you say you tested is repaired (your own statement)',
+  );
+  const notRepaired = await run(
+    'R1 invoices from the own server fail on 1 December, only other mail of that server passes later',
+    {
+      choices: decided({ '192.0.2.0/24, unknown': 'todo' }),
+    },
+  );
+  expect(notRepaired.answer.state).toBe('repair');
+});
+
+test('a sender that waits for proof is not counted as decided in the first line', async () => {
+  const { answer } = await run(
+    'P01 service "repaired" by the owner on 20 Dec, still failing yesterday, nothing passes since',
+    {
+      choices: decided({ 'invoice.test': 'repaired' }),
+    },
+  );
+  expect(answer.line).not.toMatch(/decided about/);
+});
+
+test('strangers with one short burst each are one group of their own, with the biggest bursts first', async () => {
+  const { answer } = await run('R6 sixty strangers that each send 9 messages on one day');
+  const bundles = answer.senders.filter((view) => view.members.length > 0);
+  expect(bundles).toHaveLength(1);
+  expect(bundles[0]?.group.sender).toBe('60 networks with one short burst each');
+  expect(answer.senders.length).toBeLessThan(5);
+});
+
+test('a network with a subdomain of the owner in From stays out of a group', async () => {
+  const { answer } = await run(
+    'Q04 own network with pay.example.com in From, many days with few messages, between three strangers',
+  );
+  const own = answer.senders.find((view) =>
+    view.group.fromDomains.some((name) => name === 'pay.example.com'),
+  );
+  expect(own?.members).toEqual([]);
+  expect(answer.senders.find((view) => view.members.length > 0)?.members).toHaveLength(3);
+});
+
+test('a field that a report leaves out says nothing when a change of policy is looked for', async () => {
+  const { facts } = await run(
+    'Q05 one receiver states the alignment in half of its reports and leaves it out in the others',
+  );
+  expect(facts.policyChanged).toBe(false);
+});
+
+test('a pass with another From domain at the same address is no proof', async () => {
+  const { answer } = await run(
+    'Q06 payroll from pay.example.com fails until day 14, the same address passes later with another From',
+  );
+  const view = find(answer, 'payroll.test');
+  expect(view.proof).toBe('mixed');
+  expect(view.proposed).toBe('');
 });

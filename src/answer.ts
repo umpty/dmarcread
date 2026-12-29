@@ -25,7 +25,7 @@ export const rareMail = [
 const day = 86400;
 const tolerance = 3600;
 
-export type Choice = 'repaired' | 'notMine' | 'todo';
+export type Choice = 'repaired' | 'tested' | 'notMine' | 'todo';
 
 export type Choices = {
   readonly decided: Map<string, Choice>;
@@ -53,6 +53,8 @@ export type SenderView = {
   readonly dates: string;
   readonly proposed: string;
   readonly passed: number;
+  readonly proof: 'proven' | 'mixed' | 'unseen';
+  readonly mixed: string;
   readonly strong: string;
   readonly choice: Choice | undefined;
   readonly sure: boolean;
@@ -151,12 +153,12 @@ function describe(group: Group, facts: Facts): { text: string; action: string } 
   };
 }
 
-function bundle(members: readonly Group[]): Group {
+function bundle(members: readonly Group[], label: string): Group {
   const sum = (pick: (group: Group) => number) =>
     members.reduce((total, group) => total + pick(group), 0);
   const union = (pick: (group: Group) => readonly string[]) => [...new Set(members.flatMap(pick))];
   return {
-    sender: `${members.length} networks that never pass`,
+    sender: `${members.length} networks ${label}`,
     identity: 'none',
     messages: sum((group) => group.messages),
     aligned: 0,
@@ -177,6 +179,10 @@ function bundle(members: readonly Group[]): Group {
     lastFailingEnd: members.reduce((most, group) => Math.max(most, group.lastFailingEnd), 0),
     passedFrom: 0,
     passedCount: 0,
+    proof: 'unseen',
+    otherCount: 0,
+    otherSince: 0,
+    failingDayList: [],
     fromDomains: union((group) => group.fromDomains).slice(0, 3),
     signers: [],
     envelopes: union((group) => group.envelopes).slice(0, 3),
@@ -261,7 +267,7 @@ export function decide(
       action:
         (longer ? 'Choose a longer period with the buttons under the answer. ' : '') +
         (passing > 0
-          ? `More reports will not come faster: at this rate ${needs.messages} messages take about ${days} more days, until about ${dayText(Math.floor(facts.end / day) + days)}. `
+          ? `More reports will not come faster: at this rate ${shortWay <= longWay ? `${needs.messages} messages are reached` : `${needs.longMessages} messages over ${needs.longDays} days are reached`} in about ${days} more days, until about ${dayText(Math.floor(facts.end / day) + days)}. `
           : '') +
         'Or send a test mail from each program you use now, use p=quarantine for a month, and read the reports of that month.',
     });
@@ -280,24 +286,30 @@ export function decide(
   }
 
   const refusing = facts.groups.filter((group) => refusedOf(group) > 0);
-  const ownLooking = (group: Group) =>
+  const subdomainOwn = (group: Group) =>
     [...group.fromDomains, ...group.envelopes].some(
       (name) => name !== facts.domain && insideOf(facts.domain, name),
-    ) ||
-    (group.failingDays <= 3 && refusedOf(group) >= 5);
-  const small = refusing.filter(
+    );
+  const burst = (group: Group) => group.failingDays <= 3 && refusedOf(group) >= 5;
+  const candidates = refusing.filter(
     (group) =>
       group.identity === 'none' &&
       strongWhy(group) === '' &&
-      !ownLooking(group) &&
+      !subdomainOwn(group) &&
       refusedOf(group) <= needs.bundle,
   );
-  const bundled = small.length >= 3 ? small : [];
+  const steady = candidates.filter((group) => !burst(group));
+  const bursts = candidates.filter(burst);
+  const bundles = [
+    ...(steady.length >= 3 ? [{ members: steady, label: 'that never pass' }] : []),
+    ...(bursts.length >= 3 ? [{ members: bursts, label: 'with one short burst each' }] : []),
+  ];
+  const bundledAll = new Set(bundles.flatMap((item) => item.members));
   const rows: { group: Group; members: readonly Group[] }[] = [
     ...facts.groups
-      .filter((group) => refusedOf(group) === 0 || !bundled.includes(group))
+      .filter((group) => refusedOf(group) === 0 || !bundledAll.has(group))
       .map((group) => ({ group, members: noMembers })),
-    ...(bundled.length > 0 ? [{ group: bundle(bundled), members: bundled }] : []),
+    ...bundles.map((item) => ({ group: bundle(item.members, item.label), members: item.members })),
   ];
   const senders: SenderView[] = rows.map(({ group, members }) => {
     const refused = refusedOf(group);
@@ -317,6 +329,8 @@ export function decide(
       dates: '',
       proposed: '',
       passed: 0,
+      proof: group.proof,
+      mixed: '',
       strong,
       choice,
       sure,
@@ -341,6 +355,10 @@ export function decide(
       dates: `${dayText(group.firstFailingDay)} to ${dayText(Math.max(group.lastFailingDay, Math.floor((group.lastFailingEnd - 1) / day)))}`,
       proposed: group.passedFrom > 0 ? dayText(group.passedFrom) : '',
       passed: group.passedCount,
+      mixed:
+        group.proof === 'mixed' && members.length === 0
+          ? `Other mail from here passes (${group.otherCount.toLocaleString('en')} messages since ${dayText(group.otherSince)}). These ${refused.toLocaleString('en')} messages did not: what were they? Days: ${group.failingDayList.map(dayText).join(', ')}.`
+          : '',
       open: choice === undefined || (choice === 'notMine' && strong !== '' && !sure),
     };
   });
@@ -446,11 +464,17 @@ export function decide(
   } else {
     state = 'ready';
     const repaired = decidedViews.filter((view) => view.choice === 'repaired').length;
+    const tested = decidedViews.filter((view) => view.choice === 'tested').length;
     const notMine = decidedViews.filter((view) => view.choice === 'notMine').length;
     const pieces = [
       ...(repaired > 0
         ? [
             `the ${plural(repaired, 'sender')} you marked as repaired ${repaired === 1 ? 'is' : 'are'} repaired`,
+          ]
+        : []),
+      ...(tested > 0
+        ? [
+            `the ${plural(tested, 'sender')} you say you tested ${tested === 1 ? 'is' : 'are'} repaired (your own statement)`,
           ]
         : []),
       ...(notMine > 0

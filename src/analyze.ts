@@ -33,6 +33,10 @@ export type Group = {
   readonly lastFailingEnd: number;
   readonly passedFrom: number;
   readonly passedCount: number;
+  readonly proof: 'proven' | 'mixed' | 'unseen';
+  readonly otherCount: number;
+  readonly otherSince: number;
+  readonly failingDayList: readonly number[];
   readonly fromDomains: readonly string[];
   readonly signers: readonly string[];
   readonly envelopes: readonly string[];
@@ -187,7 +191,14 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
     last: number;
     addresses: Map<
       string,
-      { count: number; first: number; last: number; from: Set<string>; signers: Set<string> }
+      {
+        count: number;
+        first: number;
+        last: number;
+        lastEnd: number;
+        from: Set<string>;
+        signers: Set<string>;
+      }
     >;
     lastEnd: number;
     from: Set<string>;
@@ -203,8 +214,12 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
   for (const line of lines) {
     if (line.aligned) {
       alignedAddresses.add(line.ip);
-      alignedBySender.set(line.sender, [...(alignedBySender.get(line.sender) ?? []), line]);
-      alignedByAddress.set(line.ip, [...(alignedByAddress.get(line.ip) ?? []), line]);
+      const bySender = alignedBySender.get(line.sender) ?? [];
+      bySender.push(line);
+      alignedBySender.set(line.sender, bySender);
+      const byAddress = alignedByAddress.get(line.ip) ?? [];
+      byAddress.push(line);
+      alignedByAddress.set(line.ip, byAddress);
     }
   }
   const by = new Map<string, Tally>();
@@ -265,9 +280,11 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
         count: 0,
         first: Number.POSITIVE_INFINITY,
         last: 0,
+        lastEnd: 0,
         from: new Set<string>(),
         signers: new Set<string>(),
       };
+      info.lastEnd = Math.max(info.lastEnd, line.end);
       info.count += line.count;
       info.first = Math.min(info.first, line.day);
       info.last = Math.max(info.last, line.day);
@@ -306,12 +323,29 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
   }
   const out = [...by.values()].map((tally) => {
     const list = [...tally.addresses.entries()].sort((a, b) => b[1].count - a[1].count);
-    const later = [
-      ...(alignedBySender.get(tally.sender) ?? []),
-      ...[...tally.addresses.keys()].flatMap((ip) => alignedByAddress.get(ip) ?? []),
-    ].filter((line) => line.day * day >= tally.lastEnd && tally.lastEnd > 0);
-    const seen = new Set<Line>();
-    const proof = later.filter((line) => !seen.has(line) && seen.add(line));
+    let proven = tally.addresses.size > 0;
+    let firstPass = Number.POSITIVE_INFINITY;
+    let passedCount = 0;
+    const others = new Set<Line>(alignedBySender.get(tally.sender) ?? []);
+    for (const [ip, info] of tally.addresses) {
+      const lines = alignedByAddress.get(ip) ?? [];
+      for (const line of lines) {
+        others.add(line);
+      }
+      const before = lines.some((line) => line.day * day < info.lastEnd);
+      const after = lines.filter(
+        (line) =>
+          line.day * day >= info.lastEnd &&
+          (info.from.size === 0 || info.from.has(line.headerFrom)),
+      );
+      if (before || after.length === 0) {
+        proven = false;
+      } else {
+        firstPass = after.reduce((least, line) => Math.min(least, line.day), firstPass);
+        passedCount += after.reduce((sum, line) => sum + line.count, 0);
+      }
+    }
+    const otherList = [...others];
     return {
       sender: tally.sender,
       identity: tally.identity,
@@ -336,11 +370,19 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
         signers: [...info.signers].join(', '),
       })),
       lastFailingEnd: tally.lastEnd,
-      passedFrom:
-        proof.length === 0
-          ? 0
-          : proof.reduce((least, line) => Math.min(least, line.day), Number.POSITIVE_INFINITY),
-      passedCount: proof.reduce((sum, line) => sum + line.count, 0),
+      passedFrom: proven ? firstPass : 0,
+      passedCount: proven ? passedCount : 0,
+      proof: proven
+        ? ('proven' as const)
+        : otherList.length > 0
+          ? ('mixed' as const)
+          : ('unseen' as const),
+      otherCount: otherList.reduce((sum, line) => sum + line.count, 0),
+      otherSince: otherList.reduce(
+        (least, line) => Math.min(least, line.day),
+        Number.POSITIVE_INFINITY,
+      ),
+      failingDayList: [...tally.failingDays].sort((a, b) => a - b),
       fromDomains: [...tally.from],
       signers: [...tally.signers],
       envelopes: [...tally.envelopes],

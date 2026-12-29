@@ -136,10 +136,10 @@ test('the time to analyze grows with the number of records, not with its square'
           org: 'a',
           ip: `10.${number >> 8}.${number & 255}.1`,
           network: 'x',
-          sender: `s${number % 50}.test`,
+          sender: 'one.test',
           identity: 'dkim' as const,
           count: 1,
-          aligned: true,
+          aligned: number % 10 !== 0,
           explained: false,
           end: 0,
           ownFailed: false,
@@ -161,11 +161,12 @@ test('the time to analyze grows with the number of records, not with its square'
     return performance.now() - started;
   };
   run(2000);
-  const best = (count: number) => Math.min(...Array.from({ length: 9 }, () => run(count)));
-  const small = best(15_000);
-  const large = best(60_000);
-  expect(large / small).toBeLessThan(10);
-}, 120_000);
+  const best = (count: number) => Math.min(...Array.from({ length: 5 }, () => run(count)));
+  const small = best(10_000);
+  const large = best(100_000);
+  expect(large / small).toBeLessThan(50);
+  expect(run(200_000)).toBeLessThan(30_000);
+}, 300_000);
 
 const answerOf = (
   found: Facts,

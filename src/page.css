@@ -441,6 +441,10 @@ tbody tr:last-child td {
   max-inline-size: 52rem;
 }
 
+[data-part="mixed"] {
+  font-weight: var(--weight-strong);
+}
+
 [data-part="when"] {
   color: var(--text-muted);
   font-size: var(--text-small);
