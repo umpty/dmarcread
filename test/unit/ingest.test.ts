@@ -532,3 +532,16 @@ test('a mail in a mailbox that has no attachment is named and left out, and does
   const data = await ingest([source('chat.mbox', box)]);
   expect(data.files).toMatchObject([{ status: 'skipped', name: 'chat.mbox > mail 1' }]);
 });
+
+test('in a mailbox a report mail that lost its attachment is unread, and a mail about something else is not', async () => {
+  const box = (subject: string) =>
+    bytes(
+      `From a@b.test Mon Nov  2 03:00:00 2026\r\nFrom: a@b.test\r\nSubject: ${subject}\r\n\r\ntext\r\n`,
+    );
+  const lost = await ingest([
+    source('a.mbox', box('Report Domain: example.com Submitter: receiver-a.test Report-ID: 1')),
+  ]);
+  expect(lost.files[0]).toMatchObject({ status: 'failed' });
+  const other = await ingest([source('b.mbox', box('Quarterly report ready?'))]);
+  expect(other.files[0]).toMatchObject({ status: 'skipped' });
+});

@@ -245,6 +245,124 @@ const second: Record<string, Pair[]> = {
         : [],
   ),
 };
+const pool = (f: (ip: string) => SetRow): SetRow[] =>
+  [0, 1, 2, 3].map((i) => f(`203.0.113.${20 + i}`));
+const shop = (): SetRow => none('198.51.100.40', 15);
+const inv = (d: number): SetRow[] => (d === 3 ? [none('198.51.101.7', 14)] : []);
+const forg = (d: number, n = 40): SetRow[] =>
+  forged(n)
+    .filter((i) => (i + d) % 6 === 0)
+    .map((i) => none(net(i), 1));
+const third: Record<string, Pair[]> = {
+  'P01 service "repaired" by the owner on 20 Dec, still failing yesterday, nothing passes since':
+    month(() => [row('198.51.100.40', 20, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] })]),
+  'P02 own newsletter, broken key, service sends from four addresses': month(
+    () =>
+      pool((ip) =>
+        row(ip, 8, 'fail', 'fail', {
+          dkim: [['example.com', 'fail', 'nl']],
+          spf: [['bounce.newsletter.test', 'pass']],
+        }),
+      ),
+    { base: [own()] },
+  ),
+  'P03 own invoices, 6 messages once, between 60 forged networks with 15 each': month((d) => [
+    ...forg(d, 60),
+    ...(d === 3 ? [none('198.51.101.7', 2)] : []),
+  ]),
+  'P04 own invoices 42 messages once, two small strangers': month((d) => [
+    ...(d === 3 ? [none('198.51.101.7', 14)] : []),
+    ...(d % 9 === 0 ? forged(2).map((i) => none(net(i), 1)) : []),
+  ]),
+  'P05 strict since day 10, monthly payroll passed relaxed on day 3': month(
+    (d) =>
+      d === 3
+        ? [row('198.51.100.90', 60, 'pass', 'fail', { dkim: [['mail.example.com', 'pass']] })]
+        : [],
+    { spec: (d) => (d < 10 ? {} : { adkim: 's', aspf: 's' }) },
+  ),
+  'P06 receivers state fields differently, nothing changed': month(undefined, {
+    spec: (_d, o) => (o === orgs[0] ? {} : { adkim: null, aspf: null }),
+  }),
+  'P07 one mail every other day, 30 days': month(undefined, {
+    base: [own(1)],
+    orgs: orgs.slice(0, 1),
+    skip: (d) => d % 2 === 1,
+  }),
+  'P08 same, 90 days, two receivers': month(undefined, {
+    from: -60,
+    base: [own(1)],
+    orgs: orgs.slice(0, 2),
+    skip: (d) => (d + 600) % 4 !== 0,
+  }),
+  'P09 one stranger network of 70 addresses in a /24 with the own shop as the smallest': month(
+    (d) => [
+      ...forged(70)
+        .filter((i) => (i + d) % 5 === 0)
+        .map((i) => none(`198.51.100.${100 + i}`, 2)),
+      ...(d === 9 ? [none('198.51.100.40', 3)] : []),
+    ],
+  ),
+  'P10 weekly reports of one receiver, service failed until the end of the last week': [
+    ...month(),
+    ...[0, 7, 14, 21].map(
+      (d): Pair => [
+        `w${d}.xml`,
+        xml({
+          org: 'weekly.test',
+          id: `w${d}`,
+          begin: T0 + d * D,
+          end: T0 + (d + 7) * D - 1,
+          rows: [row('198.51.100.40', 5, 'fail', 'fail', { dkim: [['invoice.test', 'pass']] })],
+        }),
+      ],
+    ),
+  ],
+  'P11 ordinary company: shop unidentified, newsletter signs as itself, monthly invoices, 40 forged networks, a list, a forwarder':
+    month(
+      (d) => [
+        shop(),
+        ...inv(d),
+        row('203.0.113.20', 30, 'fail', 'fail', {
+          dkim: [['newsletter.test', 'pass']],
+          spf: [['bounce.newsletter.test', 'pass']],
+        }),
+        ...forg(d),
+        ...(d % 5
+          ? []
+          : [
+              row('198.51.102.60', 2, 'fail', 'fail', {
+                dkim: [['example.com', 'fail']],
+                spf: [['lists.example.net', 'pass']],
+              }),
+            ]),
+        row('198.51.103.61', 2, 'pass', 'fail', { dkim: [['example.com', 'pass']] }),
+      ],
+      { base: [own()] },
+    ),
+  'P12 own shop from pay.example.com with 40 messages between four strangers': month((d) => [
+    ...forged(4)
+      .map((i) => (d % 5 ? null : none(net(i), 1)))
+      .filter((item): item is SetRow => item !== null),
+    ...(d === 5 ? [none('198.51.101.9', 13, { from: 'pay.example.com' })] : []),
+  ]),
+  'Q01 own server fails once between three forged networks': month((d) => [
+    ...forged(3)
+      .filter((i) => (i + d) % 6 === 0)
+      .map((i) => none(net(i), 1)),
+    ...(d === 4 ? [none('192.0.2.10', 1)] : []),
+  ]),
+  'Q02 one stranger network sends more than fifty messages between three small ones': month((d) => [
+    ...forged(4)
+      .map((i) => (i === 0 ? none(net(i), 1) : (i + d) % 6 === 0 ? none(net(i), 1) : null))
+      .filter((item): item is SetRow => item !== null),
+  ]),
+  'Q03 own service passed until day 20, fails from day 21 on, nothing passes after': month((d) => [
+    row('198.51.100.50', 10, d < 21 ? 'pass' : 'fail', 'fail', {
+      dkim: [[d < 21 ? 'example.com' : 'invoice.test', 'pass']],
+    }),
+  ]),
+};
 export const sets: Readonly<Record<string, Pair[]>> = {
   '01 control, all aligned': month(),
   '02 invoicing program, own server without DKIM and SPF, once a month 40 invoices': month(
@@ -448,4 +566,5 @@ export const sets: Readonly<Record<string, Pair[]>> = {
   ]),
 
   ...second,
+  ...third,
 };

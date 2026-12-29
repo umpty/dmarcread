@@ -141,6 +141,7 @@ test('the time to analyze grows with the number of records, not with its square'
           count: 1,
           aligned: true,
           explained: false,
+          end: 0,
           ownFailed: false,
           odd: false,
           mode: 'rr',
@@ -299,7 +300,9 @@ test('the days, addresses and failing days of a sender are counted', async () =>
     days: 30,
     failingDays: 30,
     failing: 270,
-    addressList: expect.arrayContaining([expect.stringMatching(/^203\.0\.113\./)]),
+    addressList: expect.arrayContaining([
+      expect.objectContaining({ ip: expect.stringMatching(/^203\.0\.113\./) }),
+    ]),
   });
   expect(found.addressRows[0]).toMatchObject({ ip: '192.0.2.10' });
   expect(found.addressesTotal).toBe(13);
@@ -321,7 +324,10 @@ test('periods of no length, long periods and testing mode are doubts of the answ
         }).replace('<testing>n', '<testing>y'),
       ),
     ),
-    source('b.xml', bytes(xml({ id: 'b', begin: start, end: start + 5 * day, rows: [aligned] }))),
+    source(
+      'b.xml',
+      bytes(xml({ id: 'b', p: 'quarantine', begin: start, end: start + 5 * day, rows: [aligned] })),
+    ),
   ];
   const found = analyze(await ingest(sources)).domains[0];
   if (found === undefined) {
