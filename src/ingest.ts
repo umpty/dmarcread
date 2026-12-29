@@ -17,6 +17,7 @@ export type Limits = {
   readonly entries: number;
   readonly attachments: number;
   readonly depth: number;
+  readonly messages: number;
 };
 
 export const limits: Limits = {
@@ -28,7 +29,8 @@ export const limits: Limits = {
   records: 1_000_000,
   entries: 1000,
   attachments: 50,
-  depth: 3,
+  depth: 6,
+  messages: 5000,
 };
 
 export type Source = {
@@ -56,6 +58,9 @@ export type Line = {
   readonly count: number;
   readonly aligned: boolean;
   readonly explained: boolean;
+  readonly ownFailed: boolean;
+  readonly odd: boolean;
+  readonly mode: string;
   readonly dkim: string;
   readonly spf: string;
   readonly disposition: string;
@@ -78,6 +83,7 @@ export type ReportInfo = {
   readonly source: string;
   readonly via: string;
   readonly errors: readonly string[];
+  readonly conflict: string;
   readonly p: string;
   readonly sp: string;
   readonly np: string;
@@ -93,12 +99,12 @@ export type Dataset = {
   readonly files: FileStatus[];
 };
 
-const explainedReasons = new Set(['mailing_list', 'trusted_forwarder', 'local_policy']);
+const explainedReasons = new Set(['mailing_list', 'trusted_forwarder']);
 
 type Context = {
   readonly limits: Limits;
   readonly data: Dataset;
-  readonly seen: Map<string, { readonly hash: string; readonly name: string }>;
+  readonly seen: Map<string, { readonly hashes: Set<string>; readonly name: string }>;
   unpacked: number;
 };
 
@@ -121,7 +127,13 @@ async function hash(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return `${low.toString(16)}${high.toString(16)}${bytes.length}`;
 }
 
-function decodeText(bytes: Uint8Array): string {
+function decodeText(raw: Uint8Array): string {
+  const wide = (raw[0] === 0xff && raw[1] === 0xfe) || (raw[0] === 0xfe && raw[1] === 0xff);
+  let end = raw.length;
+  while (!wide && end > 0 && raw[end - 1] === 0) {
+    end -= 1;
+  }
+  const bytes = raw.subarray(0, end);
   if (bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder('utf-16le').decode(bytes);
   }
@@ -132,10 +144,19 @@ function decodeText(bytes: Uint8Array): string {
     new TextDecoder('latin1').decode(bytes.subarray(0, 200)),
   )?.[1];
   try {
-    return new TextDecoder(label ?? 'utf-8').decode(bytes);
+    return new TextDecoder(
+      label === undefined || /^utf-?(16|32)/i.test(label) ? 'utf-8' : label,
+    ).decode(bytes);
   } catch {
     return new TextDecoder().decode(bytes);
   }
+}
+
+function related(domain: string, other: string): boolean {
+  return (
+    other !== '' &&
+    (other === domain || other.endsWith(`.${domain}`) || domain.endsWith(`.${other}`))
+  );
 }
 
 function dayOf(report: Report): number {
@@ -174,6 +195,19 @@ function fold(report: Report, org: string): Map<string, Line> {
       count: row.count,
       aligned,
       explained,
+      mode: `${report.policy.adkim}${report.policy.aspf}`,
+      ownFailed: row.dkimResults.some(
+        (item) => item.result !== 'pass' && related(report.policy.domain, item.domain),
+      ),
+      odd:
+        aligned &&
+        row.dkimResults.length + row.spfResults.length > 0 &&
+        !row.dkimResults.some(
+          (item) => item.result === 'pass' && related(report.policy.domain, item.domain),
+        ) &&
+        !row.spfResults.some(
+          (item) => item.result === 'pass' && related(report.policy.domain, item.domain),
+        ),
       dkim: row.dkim,
       spf: row.spf,
       disposition: row.disposition,
@@ -218,16 +252,17 @@ async function addReport(
       ? `content\u0000${digest}`
       : `${org}\u0000${report.id}\u0000${report.policy.domain}`;
   const earlier = context.seen.get(key);
-  if (earlier !== undefined) {
-    const same = earlier.hash === digest;
+  let conflict = '';
+  if (earlier?.hashes.has(digest)) {
     context.data.files.push({
       name: safe(name, 300),
       status: 'duplicate',
-      detail: same
-        ? `same report as ${safe(earlier.name, 200)}, counted once`
-        : `same organisation and report id as ${safe(earlier.name, 200)} with other content, only the first is counted`,
+      detail: `same report as ${safe(earlier.name, 200)}, counted once`,
     });
     return;
+  }
+  if (earlier !== undefined) {
+    conflict = safe(earlier.name, 200);
   }
   const records = fold(report, report.org);
   if (context.data.records.size + records.size > context.limits.records) {
@@ -242,7 +277,11 @@ async function addReport(
       before === undefined ? record : { ...before, count: before.count + record.count },
     );
   }
-  context.seen.set(key, { hash: digest, name });
+  if (earlier === undefined) {
+    context.seen.set(key, { hashes: new Set([digest]), name });
+  } else {
+    earlier.hashes.add(digest);
+  }
   let messages = 0;
   for (const row of report.rows) {
     messages += row.count;
@@ -259,6 +298,7 @@ async function addReport(
     source: safe(name, 300),
     via: safe(via, 120),
     errors: report.errors.map((text) => safe(text, 200)),
+    conflict,
     p: safe(report.policy.p, 20),
     sp: safe(report.policy.sp, 20),
     np: safe(report.policy.np, 20),
@@ -270,7 +310,11 @@ async function addReport(
   context.data.files.push({
     name: safe(name, 300),
     status: 'read',
-    detail: `${report.rows.length.toLocaleString('en')} rows, ${messages.toLocaleString('en')} messages`,
+    detail:
+      `${report.rows.length.toLocaleString('en')} rows, ${messages.toLocaleString('en')} messages` +
+      (conflict === ''
+        ? ''
+        : `, same id as ${conflict} with other content, counted as a report of its own`),
   });
 }
 
@@ -357,12 +401,16 @@ async function handle(
           maxNestingDepth: 20,
           maxHeadersSize: 1024 * 1024,
           maxPartCount: 500,
+          rfc822Attachments: true,
           attachmentEncoding: 'arraybuffer',
         });
         const from = mail.from?.address ?? '';
         const attachments = mail.attachments;
         if (attachments.length === 0) {
-          throw new Refused('the mail has no attachment', false);
+          throw new Refused(
+            'the mail has no attachment: a mail about a report that lost it is not a report',
+            looksLikeReport(name) || /report|dmarc|aggregate/i.test(mail.subject ?? ''),
+          );
         }
         for (const [number, item] of attachments.entries()) {
           const label = `${name} > ${item.filename ?? `attachment ${number + 1}`}`;
@@ -383,6 +431,24 @@ async function handle(
           } catch (error) {
             fail(context, label, error);
           }
+        }
+        return;
+      }
+      case 'mbox': {
+        const text = new TextDecoder('latin1').decode(bytes);
+        const parts = text.split(/^From \S+ [^\r\n]*\r?\n/m).filter((part) => part.trim() !== '');
+        if (parts.length > context.limits.messages) {
+          context.data.files.push({
+            name: safe(name, 300),
+            status: 'failed',
+            detail: `${parts.length - context.limits.messages} more mails than the limit of ${context.limits.messages}, not read`,
+          });
+        }
+        for (const [number, part] of parts.slice(0, context.limits.messages).entries()) {
+          const raw = Uint8Array.from(part.replace(/^>(>*From )/gm, '$1'), (character) =>
+            character.charCodeAt(0),
+          );
+          await handle(context, `${name} > mail ${number + 1}`, raw, depth + 1, 'mbox', via);
         }
         return;
       }

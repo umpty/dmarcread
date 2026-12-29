@@ -139,8 +139,14 @@ body {
   background: var(--surface);
 }
 
-[data-part="verdict"][data-state="stopped"] {
+[data-part="verdict"][data-state="evidence"],
+[data-part="verdict"][data-state="repair"] {
   border-inline-start-color: var(--danger);
+}
+
+[data-part="verdict"][data-state="decide"],
+[data-part="verdict"][data-state="rare"] {
+  border-inline-start-color: var(--warning);
 }
 
 [data-part="verdict"] [data-part="title"] {
@@ -247,4 +253,68 @@ td input[type="checkbox"] {
   .stage {
     gap: var(--space-6);
   }
+}
+
+.trial {
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-thin) solid var(--warning);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--warning);
+  font-size: var(--text-small);
+}
+
+[data-part="senders"] {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+[data-part="senders"] > li {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-thin) solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+[data-part="senders"] > li[data-kind="passes"] {
+  color: var(--text-muted);
+}
+
+[data-part="choice"],
+[data-part="rare"] {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  padding: var(--space-3);
+  border: var(--border-thin) solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+[data-part="period"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+[data-part="period"] button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+[data-part="verdict"] [data-part="line"] {
+  font-weight: var(--weight-strong);
+}
+
+[data-part="verdict"] li {
+  overflow-wrap: anywhere;
+}
+
+[data-part="verdict"][data-state="ready"] {
+  border-inline-start-color: var(--success);
 }

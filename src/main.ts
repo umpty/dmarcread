@@ -1,6 +1,6 @@
 import type { Result } from './analyze.ts';
 import { dropped, picked } from './files.ts';
-import { type Choices, show } from './render.ts';
+import { show } from './render.ts';
 import type { Input } from './run.ts';
 import { trusted } from './trusted.ts';
 import type { Message } from './work.ts';
@@ -49,7 +49,7 @@ function start(inputs: readonly Input[]): void {
       status.value = `Reading ${message.done.toLocaleString('en')} of ${message.total.toLocaleString('en')}`;
     } else if (message.type === 'done') {
       finish('');
-      display(message.result);
+      display(message.views);
     } else {
       finish(`Failed: ${message.message}`);
     }
@@ -58,9 +58,13 @@ function start(inputs: readonly Input[]): void {
   own.postMessage(inputs);
 }
 
-function display(result: Result): void {
-  const choices: Choices = new Map();
-  show(results, result, choices, Math.floor(Date.now() / 1000));
+function display(views: readonly Result[]): void {
+  show(
+    results,
+    views,
+    { days: views[0]?.days ?? 0, choices: new Map() },
+    Math.floor(Date.now() / 1000),
+  );
 }
 
 stop.addEventListener('click', () => finish('Stopped'));

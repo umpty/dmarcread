@@ -31,7 +31,7 @@ None of them takes a folder as it is, with zip files, gzip files and mails, and 
 
 ## What makes this one worth using
 
-1. **An answer with its evidence.** The page says yes only when the reports cover 14 days without a gap, 100 messages and two receivers that reported on most of those days, and it writes how much was covered next to the answer. A file that could not be read, is cut off or is a double is named, and one that could not be read stops the yes.
+1. **An answer built from the senders.** The first line counts the messages that would be refused. Each sender with refused mail is yours or not, and the user says which. A yes also needs the reports to cover 14 days without a long gap, 100 messages (or 60 days), two receivers and every file read, and it never comes without naming the senders that were ticked as not yours. A file that could not be read, is cut off or is a double is named, and every reason ends in a step.
 2. **Aligned, not passed.** The result that counts is what the receiver decided (`policy_evaluated`). A pass for another domain is shown as what it is, with what to ask of the sender.
 3. **Nothing leaves the machine.** The page has no way to connect anywhere (`connect-src 'none'`), and a folder is read in a worker of the browser.
 
@@ -91,4 +91,4 @@ A reload is the update. Nothing is stored in the browser. The release is a copy 
 - A file twice is counted once, also zipped and in a mail.
 - Hostile files of each kind of the table above are refused within their limit, and the page keeps working.
 - Nothing is sent: tested in Chromium, Firefox and WebKit.
-- `make check` passes, the README was followed in a clean container.
+- `make check` passes, also on a clean machine of GitHub.

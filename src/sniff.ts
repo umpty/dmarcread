@@ -1,11 +1,11 @@
-type Kind = 'gzip' | 'zip' | 'xml' | 'json' | 'mail' | 'outlook' | 'other';
+type Kind = 'gzip' | 'zip' | 'xml' | 'json' | 'mail' | 'mbox' | 'outlook' | 'other';
 
 export type Sniffed = { readonly kind: Kind; readonly label: string };
 
 const starts = (bytes: Uint8Array, ...values: number[]) =>
   values.every((value, index) => bytes[index] === value);
 
-const reportNames = /\.(xml|gz|gzip|zip|eml|msg)$/i;
+const reportNames = /\.(xml|gz|gzip|zip|eml|msg|mbox)$/i;
 
 /** Whether a file with this name was meant to hold a report. */
 export function looksLikeReport(name: string): boolean {
@@ -49,6 +49,9 @@ export function sniff(bytes: Uint8Array, name: string): Sniffed {
   }
   if (text.startsWith('{') || text.startsWith('[')) {
     return { kind: 'json', label: 'JSON' };
+  }
+  if (/^From \S+ [^\r\n]*\r?\n[\x21-\x39\x3b-\x7e]+:/.test(text)) {
+    return { kind: 'mbox', label: 'mail box' };
   }
   const headers = /^(?:[\x21-\x39\x3b-\x7e]+:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*\r?\n)+/.exec(text);
   const mail =

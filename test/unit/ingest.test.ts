@@ -72,14 +72,17 @@ test('the same report twice is counted once, whichever way it is packed, and bot
   expect([...data.records.values()].reduce((sum, line) => sum + line.count, 0)).toBe(100);
 });
 
-test('the same id with other content is named as such, and only the first is counted', async () => {
+test('the same id with other content counts as a report of its own, and is named', async () => {
   const data = await ingest([
     source('1.xml', one('x')),
     source('2.xml', bytes(xml({ id: 'x', rows: [{ ...aligned, count: 5 }] }))),
   ]);
-  expect(data.reports).toHaveLength(1);
-  expect(data.files[1]).toMatchObject({ status: 'duplicate' });
-  expect(data.files[1]?.detail).toMatch(/other content/);
+  expect(data.reports).toHaveLength(2);
+  expect(data.reports[1]?.conflict).toBe('1.xml');
+  expect(data.files[1]).toMatchObject({ status: 'read' });
+  expect(data.files[1]?.detail).toMatch(
+    /same id as 1\.xml with other content, counted as a report of its own/,
+  );
 });
 
 test('another organisation or domain with the same id is not a double', async () => {
@@ -96,7 +99,8 @@ test('the organisation is compared without regard to capitals', async () => {
     source('1.xml', one('x', { org: 'Receiver-A.test' })),
     source('2.xml', one('x', { org: 'receiver-a.TEST' })),
   ]);
-  expect(data.reports).toHaveLength(1);
+  expect(data.reports).toHaveLength(2);
+  expect(data.reports[1]?.conflict).toBe('1.xml');
 });
 
 test('files are read in name order, so the first of a double is the same on every run', async () => {
@@ -167,7 +171,14 @@ test('what is not a report is named and left out, and does not count as a failur
     source('summary.pdf', bytes('%PDF-1.7 x')),
     source('tls.json', bytes('{"organization-name":"x"}')),
     source('tls.json.gz', await gzip(bytes('{"organization-name":"x"}'))),
-    source('plain.eml', bytes('From: a@receiver-a.test\r\nSubject: hi\r\n\r\nno attachment\r\n')),
+    source('plain.txt', bytes('From: a@receiver-a.test\r\nSubject: hi\r\n\r\nno attachment\r\n')),
+    source('chat.eml', bytes('From: a@receiver-a.test\r\nSubject: lunch\r\n\r\nno attachment\r\n')),
+    source(
+      'lost.eml',
+      bytes(
+        'From: a@receiver-a.test\r\nSubject: Report domain: example.com\r\n\r\nno attachment\r\n',
+      ),
+    ),
     source('ok.xml', one('ok')),
   ]);
   expect(
@@ -175,10 +186,15 @@ test('what is not a report is named and left out, and does not count as a failur
       .filter((file) => file.status === 'skipped')
       .map((file) => file.name)
       .sort(),
-  ).toEqual(['logo.png', 'notes.txt', 'plain.eml', 'summary.pdf', 'tls.json', 'tls.json.gz']);
-  expect(data.files.filter((file) => file.status === 'failed')).toEqual([]);
-  expect(data.files.find((file) => file.name === 'plain.eml')?.detail).toBe(
-    'the mail has no attachment',
+  ).toEqual(['logo.png', 'notes.txt', 'plain.txt', 'summary.pdf', 'tls.json', 'tls.json.gz']);
+  expect(
+    data.files
+      .filter((file) => file.status === 'failed')
+      .map((file) => file.name)
+      .sort(),
+  ).toEqual(['chat.eml', 'lost.eml']);
+  expect(data.files.find((file) => file.name === 'lost.eml')?.detail).toMatch(
+    /^the mail has no attachment/,
   );
 });
 
@@ -222,7 +238,10 @@ test('names and values from a stranger are written out in every place a person r
 test('a zip file inside a zip file and files nested too deep are not opened', async () => {
   const inner = await zip([{ name: 'a.xml', data: one('a') }]);
   const twice = await zip([{ name: 'inner.zip', data: inner }]);
-  const deep = await gzip(await gzip(await gzip(await gzip(one('d')))));
+  let deep = one('d');
+  for (let level = 0; level < 7; level += 1) {
+    deep = await gzip(deep);
+  }
   const data = await ingest([source('twice.zip', twice), source('deep.gz', deep)]);
   expect(data.files.map((file) => `${file.status}|${file.detail}`)).toEqual([
     expect.stringMatching(/^failed\|files inside files go deeper/),
@@ -362,7 +381,7 @@ test('without a way to make a checksum a double is still found', async () => {
       source('2.xml', one('x')),
       source('3.xml', bytes(xml({ id: 'x', rows: [{ ...aligned, count: 7 }] }))),
     ]);
-    expect(data.files.map((file) => file.status)).toEqual(['read', 'duplicate', 'duplicate']);
+    expect(data.files.map((file) => file.status)).toEqual(['read', 'duplicate', 'read']);
     expect(data.files[1]?.detail).toMatch(/counted once/);
     expect(data.files[2]?.detail).toMatch(/other content/);
   } finally {
@@ -423,4 +442,49 @@ test('a packed file that is named like a report and holds something else is a fa
   ]);
   expect(data.files.map((file) => file.status)).toEqual(['failed', 'skipped', 'failed']);
   expect(data.files[2]?.detail).toBe('the root element is a<U+202E>b, not an aggregate report');
+});
+
+test('a declaration of UTF-16 above text that is UTF-8, and NUL bytes after the end, are read', async () => {
+  const text = xml({ rows: [aligned], id: 'wide' }).replace(
+    'encoding="UTF-8"',
+    'encoding="utf-16"',
+  );
+  const padded = new Uint8Array([...bytes(text), 0, 0, 0]);
+  const data = await ingest([source('a.xml', padded)]);
+  expect(data.files[0]?.status).toBe('read');
+});
+
+test('a mailbox file, a zip of saved mails and a report mail that was forwarded as an attachment are read', async () => {
+  const report = await gzip(one('inner'));
+  const inner = eml('a@receiver-a.test', [
+    { name: 'r.xml.gz', type: 'application/gzip', data: report },
+  ]);
+  const forwarded = eml(
+    'me@example.com',
+    [{ name: 'Report.eml', type: 'message/rfc822', data: inner }],
+    'Fwd: Report',
+  );
+  const text = (data: Uint8Array) => new TextDecoder('latin1').decode(data);
+  const box = bytes(
+    `From a@receiver-a.test Mon Nov  2 03:00:00 2026\r\n${text(eml('a@receiver-a.test', [{ name: 'a.xml.gz', type: 'application/gzip', data: await gzip(one('box1')) }]))}\r\nFrom b@receiver-b.test Tue Nov  3 03:00:00 2026\r\n${text(eml('b@receiver-b.test', [{ name: 'b.xml.gz', type: 'application/gzip', data: await gzip(one('box2', { org: 'receiver-b.test' })) }]))}`,
+  );
+  const mails = await zip([{ name: 'saved/m.eml', data: forwarded }]);
+  const data = await ingest([source('Reports.mbox', box), source('mails.zip', mails)]);
+  expect(data.reports.map((item) => item.id).sort()).toEqual(['box1', 'box2', 'inner']);
+  expect(data.files.every((file) => file.status === 'read')).toBe(true);
+  expect(data.files.map((file) => file.name)).toContain('Reports.mbox > mail 2 > b.xml.gz');
+});
+
+test('a mailbox file with more mails than the limit names the rest', async () => {
+  const one = (number: number) =>
+    `From a@b.test Mon Nov  2 03:00:00 2026\r\nFrom: a@b.test\r\nSubject: ${number}\r\n\r\ntext\r\n`;
+  const data = await ingest([source('x.mbox', bytes([1, 2, 3].map(one).join('')))], undefined, {
+    ...limits,
+    messages: 2,
+  });
+  expect(
+    data.files.some(
+      (file) => file.status === 'failed' && /1 more mails than the limit of 2/.test(file.detail),
+    ),
+  ).toBe(true);
 });
