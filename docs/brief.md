@@ -63,7 +63,7 @@ A reload is the update. Nothing is stored in the browser. The release is a copy 
 | Budget | Target | Measured by |
 |---|---|---|
 | Site size | at most 100 kB compressed | `make lint` |
-| 5,000 reports of 100 rows | an answer in under a minute | the measurement in the README, on a busy machine |
+| 5,000 reports of 100 rows | an answer in about a minute | the measurement of the reviewer in the README (WebKit 62 s, the others 13 s) |
 | One report of 100,000 rows | an answer in under a minute | the same |
 | Memory | one report at a time, aggregated per record, at most 1,000,000 records | the limits above |
 

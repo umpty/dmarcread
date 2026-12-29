@@ -618,3 +618,41 @@ test('a pass with another From domain at the same address is no proof', async ()
   expect(view.proof).toBe('mixed');
   expect(view.proposed).toBe('');
 });
+
+test('proof is kept for each address and From domain together, however many From domains there are', async () => {
+  const unknown = '198.51.100.0/24, unknown';
+  const two = await run(
+    'S1 own shop and payroll fail on one server, only the shop is repaired and seen again',
+  );
+  expect(find(two.answer, unknown)).toMatchObject({ proof: 'mixed', proposed: '', passed: 0 });
+  expect(find(two.answer, unknown).mixed).toMatch(/^Other mail from here passes/);
+  const all = await run('T1 three From domains fail at one address, all three are repaired');
+  expect(find(all.answer, 'invoice.test')).toMatchObject({
+    proof: 'proven',
+    proposed: '2026-12-12',
+  });
+  const third = await run(
+    'T2 three From domains fail at one address, two are repaired and the third is never seen again',
+  );
+  expect(find(third.answer, 'invoice.test')).toMatchObject({ proof: 'mixed', proposed: '' });
+  const fourth = await run(
+    'T3 four From domains fail at one address, the fourth is never seen passing',
+  );
+  expect(find(fourth.answer, 'invoice.test')).toMatchObject({ proof: 'mixed', proposed: '' });
+  const clean = await run('S6 clean repair');
+  expect(find(clean.answer, 'invoice.test')).toMatchObject({
+    proof: 'proven',
+    proposed: '2026-12-12',
+  });
+});
+
+test('a small domain is told which rule its date comes from', async () => {
+  const hundred = await run('17 small domain, 2 messages a day, 60 total');
+  expect(hundred.answer.steps[0]?.action).toMatch(
+    /at this rate 100 messages are reached in about \d+ more days/,
+  );
+  const sixty = await run('P08 same, 90 days, two receivers', { days: 60 });
+  expect(sixty.answer.steps[0]?.action).toMatch(
+    /at this rate 30 messages over 60 days are reached in about \d+ more days/,
+  );
+});
