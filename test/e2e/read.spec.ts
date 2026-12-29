@@ -270,3 +270,28 @@ test('the keyboard reaches the choices', async ({ page, browserName }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Choose files' })).toBeFocused();
 });
+
+for (const width of [1024, 1440]) {
+  test(`the explanation of a sender has the whole width at ${width} px, and the choice is under it`, async ({
+    page,
+  }) => {
+    await month({ provider: true });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('');
+    await page.locator('#folder').setInputFiles(join(folder, 'reports'));
+    const row = page.getByRole('listitem').filter({ hasText: 'Is provider.test yours?' });
+    await expect(row).toBeVisible();
+    const box = async (selector: string) => {
+      const found = await row.locator(selector).boundingBox();
+      if (found === null) {
+        throw new Error(`no ${selector}`);
+      }
+      return found;
+    };
+    const whole = await row.boundingBox();
+    const text = await box('[data-part="text"]');
+    const choice = await box('[data-part="choice"]');
+    expect(text.width).toBeGreaterThan((whole?.width ?? 0) * 0.8);
+    expect(choice.y).toBeGreaterThan(text.y + text.height);
+  });
+}

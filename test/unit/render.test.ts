@@ -272,3 +272,40 @@ test('only fifty domains are shown, and it says so', async () => {
   expect(root.querySelectorAll('section[data-part="domain"]')).toHaveLength(50);
   expect(root.textContent).toContain('2 more domains are not shown');
 });
+
+test('every address of a sender is on the page with its numbers, and so are the first and last day it failed', async () => {
+  const { root } = await renderSet('N07 own web shop behind a busier stranger in the same /24');
+  const rows = [...root.querySelectorAll('[data-part="addresses"] li')].map(
+    (item) => item.textContent,
+  );
+  expect(rows).toHaveLength(9);
+  expect(rows.join('\n')).toContain('198.51.100.40: 18 messages, 2026-12-07 to 2026-12-07');
+  expect(root.querySelector('[data-part="when"]')?.textContent).toMatch(
+    /^Refused from 2026-11-28 to 2026-12-27/,
+  );
+});
+
+test('repaired without a pass after the failure says it was not seen yet, and the page waits', async () => {
+  const { root } = await renderSet(
+    'P01 service "repaired" by the owner on 20 Dec, still failing yesterday, nothing passes since',
+  );
+  const radio = (label: string) =>
+    root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  expect(radio('Repaired, not seen yet: invoice.test')).not.toBeNull();
+  radio('Repaired, not seen yet: invoice.test')?.click();
+  const verdict = root.querySelector('[data-part="verdict"]');
+  expect(verdict?.getAttribute('data-state')).toBe('wait');
+  expect(verdict?.textContent).toContain('Wait for the next reports');
+});
+
+test('a bundle asks whether any of the networks is yours and has no repaired key', async () => {
+  const { root } = await renderSet(
+    'P03 own invoices, 6 messages once, between 60 forged networks with 15 each',
+  );
+  const text = root.textContent ?? '';
+  expect(text).toMatch(/Is any of these \d+ networks yours\?/);
+  expect(root.querySelector('input[aria-label^="None of them is mine"]')).not.toBeNull();
+  expect(
+    root.querySelector('input[aria-label^="Repaired"][aria-label$="networks that never pass"]'),
+  ).toBeNull();
+});

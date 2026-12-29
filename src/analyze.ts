@@ -5,6 +5,15 @@ const gapAfter = 12 * 3600;
 const tolerance = 3600;
 const shown = { addresses: 20_000, lines: 100_000 };
 
+type AddressInfo = {
+  readonly ip: string;
+  readonly count: number;
+  readonly first: number;
+  readonly last: number;
+  readonly from: string;
+  readonly signers: string;
+};
+
 export type Group = {
   readonly sender: string;
   readonly identity: 'dkim' | 'spf' | 'none';
@@ -20,7 +29,10 @@ export type Group = {
   readonly firstFailingDay: number;
   readonly lastFailingDay: number;
   readonly addresses: number;
-  readonly addressList: readonly string[];
+  readonly addressList: readonly AddressInfo[];
+  readonly lastFailingEnd: number;
+  readonly passedFrom: number;
+  readonly passedCount: number;
   readonly fromDomains: readonly string[];
   readonly signers: readonly string[];
   readonly envelopes: readonly string[];
@@ -173,7 +185,11 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
     failingDays: Set<number>;
     first: number;
     last: number;
-    addresses: Map<string, number>;
+    addresses: Map<
+      string,
+      { count: number; first: number; last: number; from: Set<string>; signers: Set<string> }
+    >;
+    lastEnd: number;
     from: Set<string>;
     signers: Set<string>;
     envelopes: Set<string>;
@@ -182,9 +198,13 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
     addressAligned: boolean;
   };
   const alignedAddresses = new Set<string>();
+  const alignedBySender = new Map<string, Line[]>();
+  const alignedByAddress = new Map<string, Line[]>();
   for (const line of lines) {
     if (line.aligned) {
       alignedAddresses.add(line.ip);
+      alignedBySender.set(line.sender, [...(alignedBySender.get(line.sender) ?? []), line]);
+      alignedByAddress.set(line.ip, [...(alignedByAddress.get(line.ip) ?? []), line]);
     }
   }
   const by = new Map<string, Tally>();
@@ -211,6 +231,7 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
         first: Number.POSITIVE_INFINITY,
         last: 0,
         addresses: new Map(),
+        lastEnd: 0,
         from: new Set(),
         signers: new Set(),
         envelopes: new Set(),
@@ -240,7 +261,27 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
       tally.outside += line.count;
     }
     if (refused) {
-      tally.addresses.set(line.ip, (tally.addresses.get(line.ip) ?? 0) + line.count);
+      const info = tally.addresses.get(line.ip) ?? {
+        count: 0,
+        first: Number.POSITIVE_INFINITY,
+        last: 0,
+        from: new Set<string>(),
+        signers: new Set<string>(),
+      };
+      info.count += line.count;
+      info.first = Math.min(info.first, line.day);
+      info.last = Math.max(info.last, line.day);
+      if (line.headerFrom !== '' && info.from.size < 3) {
+        info.from.add(line.headerFrom);
+      }
+      for (const entry of line.dkimAuth.split('; ')) {
+        const signer = entry.split(' ')[0] ?? '';
+        if (signer !== '' && info.signers.size < 3) {
+          info.signers.add(signer);
+        }
+      }
+      tally.addresses.set(line.ip, info);
+      tally.lastEnd = Math.max(tally.lastEnd, line.end);
       tally.failingDays.add(line.day);
       tally.first = Math.min(tally.first, line.day);
       tally.last = Math.max(tally.last, line.day);
@@ -264,7 +305,13 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
     }
   }
   const out = [...by.values()].map((tally) => {
-    const list = [...tally.addresses.entries()].sort((a, b) => b[1] - a[1]);
+    const list = [...tally.addresses.entries()].sort((a, b) => b[1].count - a[1].count);
+    const later = [
+      ...(alignedBySender.get(tally.sender) ?? []),
+      ...[...tally.addresses.keys()].flatMap((ip) => alignedByAddress.get(ip) ?? []),
+    ].filter((line) => line.day * day >= tally.lastEnd && tally.lastEnd > 0);
+    const seen = new Set<Line>();
+    const proof = later.filter((line) => !seen.has(line) && seen.add(line));
     return {
       sender: tally.sender,
       identity: tally.identity,
@@ -280,7 +327,20 @@ function groups(lines: readonly Line[], domain: string, counted: (line: Line) =>
       firstFailingDay: Number.isFinite(tally.first) ? tally.first : 0,
       lastFailingDay: tally.last,
       addresses: tally.addresses.size,
-      addressList: list.slice(0, 50).map(([ip, count]) => `${ip} (${count.toLocaleString('en')})`),
+      addressList: list.map(([ip, info]) => ({
+        ip,
+        count: info.count,
+        first: info.first,
+        last: info.last,
+        from: [...info.from].join(', '),
+        signers: [...info.signers].join(', '),
+      })),
+      lastFailingEnd: tally.lastEnd,
+      passedFrom:
+        proof.length === 0
+          ? 0
+          : proof.reduce((least, line) => Math.min(least, line.day), Number.POSITIVE_INFINITY),
+      passedCount: proof.reduce((sum, line) => sum + line.count, 0),
       fromDomains: [...tally.from],
       signers: [...tally.signers],
       envelopes: [...tally.envelopes],
@@ -347,6 +407,28 @@ function receivers(reports: readonly ReportInfo[]): Receiver[] {
     .sort((a, b) => b.messages - a.messages || (a.org < b.org ? -1 : 1));
 }
 
+/** A policy changed when one receiver states two different values for the same field. A field that is not stated says nothing. */
+function changedPerReceiver(reports: readonly ReportInfo[]): boolean {
+  const seen = new Map<string, Set<string>>();
+  for (const report of reports) {
+    for (const [field, value] of Object.entries({
+      p: report.p,
+      sp: report.sp,
+      np: report.np,
+      pct: report.pct,
+      adkim: report.adkim,
+      aspf: report.aspf,
+      testing: report.testing,
+    })) {
+      if (value !== '') {
+        const key = `${report.org.toLowerCase()}|${field}`;
+        seen.set(key, (seen.get(key) ?? new Set<string>()).add(value));
+      }
+    }
+  }
+  return [...seen.values()].some((values) => values.size > 1);
+}
+
 function facts(
   domain: string,
   first: ReportInfo,
@@ -354,7 +436,10 @@ function facts(
   lines: readonly Line[],
   every: readonly Line[],
   inFigure: (line: Line) => boolean,
-  extra: Pick<Facts, 'window' | 'available' | 'droppedOld' | 'droppedMode' | 'mode'>,
+  extra: Pick<
+    Facts,
+    'window' | 'available' | 'droppedOld' | 'droppedMode' | 'mode' | 'policyChanged'
+  >,
   linesCap: number,
 ): Facts {
   const latest = reports.reduce((best, report) => (report.end >= best.end ? report : best), first);
@@ -369,10 +454,6 @@ function facts(
     .slice(1)
     .map((item, index) => ({ from: joined[index]?.to ?? 0, to: item.from }));
   const span = counted.length > 0 ? end - begin : 0;
-  const policyKey = (report: ReportInfo) =>
-    [report.p, report.sp, report.np, report.pct, report.adkim, report.aspf, report.testing].join(
-      '|',
-    );
   const dayRows = new Map<number, DayRow>();
   const addresses = new Map<
     string,
@@ -453,7 +534,6 @@ function facts(
     adkim: extra.mode[0] === '?' ? '' : (extra.mode[0] ?? ''),
     aspf: extra.mode[1] === '?' ? '' : (extra.mode[1] ?? ''),
     testing: latest.testing,
-    policyChanged: new Set(reports.map(policyKey)).size > 1,
     begin,
     end,
     span,
@@ -537,6 +617,7 @@ export function analyze(data: Dataset, days = 0, linesCap: number = shown.lines)
             droppedOld: all.length - inWindow.length,
             droppedMode: inWindow.length - kept.length,
             mode,
+            policyChanged: changedPerReceiver(inWindow),
           },
           linesCap,
         ),

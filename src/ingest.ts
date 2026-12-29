@@ -50,6 +50,7 @@ export type FileStatus = {
 export type Line = {
   readonly domain: string;
   readonly day: number;
+  readonly end: number;
   readonly org: string;
   readonly ip: string;
   readonly network: string;
@@ -187,6 +188,7 @@ function fold(report: Report, org: string): Map<string, Line> {
     const record: Line = {
       domain: report.policy.domain,
       day,
+      end: report.end,
       org,
       ip: where.text,
       network: where.network,
@@ -233,7 +235,12 @@ function fold(report: Report, org: string): Map<string, Line> {
       spfAuth,
     ].join('\u0001');
     const before = out.get(key);
-    out.set(key, before === undefined ? record : { ...before, count: before.count + record.count });
+    out.set(
+      key,
+      before === undefined
+        ? record
+        : { ...before, count: before.count + record.count, end: Math.max(before.end, record.end) },
+    );
   }
   return out;
 }
@@ -277,7 +284,9 @@ async function addReport(
     const before = context.data.records.get(recordKey);
     context.data.records.set(
       recordKey,
-      before === undefined ? record : { ...before, count: before.count + record.count },
+      before === undefined
+        ? record
+        : { ...before, count: before.count + record.count, end: Math.max(before.end, record.end) },
     );
   }
   if (earlier === undefined) {
@@ -412,8 +421,9 @@ async function handle(
         if (attachments.length === 0) {
           throw new Refused(
             'the mail has no attachment: a mail about a report that lost it is not a report',
-            parent !== 'mbox' &&
-              (looksLikeReport(name) || /report|dmarc|aggregate/i.test(mail.subject ?? '')),
+            parent === 'mbox'
+              ? /report domain:/i.test(mail.subject ?? '') && /submitter/i.test(mail.subject ?? '')
+              : looksLikeReport(name) || /report|dmarc|aggregate/i.test(mail.subject ?? ''),
           );
         }
         for (const [number, item] of attachments.entries()) {

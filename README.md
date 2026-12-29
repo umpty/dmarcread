@@ -31,7 +31,7 @@ provider.test    504 messages in the period, 504 would be refused (100 %)
 mail.example.com    3,708 messages in the period, passes
 ```
 
-The question is the heading of the page and the answer follows it. Every sender with refused mail in all the reports that were loaded stands in the list, with the number, the first and last date and the stream (From domain, signing domain, envelope domain). You decide for each: "Repaired" (the page proposes the day after the last failure), "Not mine" or "Still to do". The page never concludes by itself that a sender is repaired. Many small networks that never pass and send little are one decision, with the list of addresses to see. Under the senders come the questions about mail that is sent rarely, the doubts with a step each, and one section "Evidence" with the tables per day, per address, the records as reported and the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
+The question is the heading of the page and the answer follows it. Every sender with refused mail in all the reports that were loaded stands in the list, with the number, the first and last date and the stream (From domain, signing domain, envelope domain). You decide for each: "Repaired", "Not mine" or "Still to do". The page offers a date for "Repaired" only when mail of that sender, or from the same address, passed after its last failure, and the date is that of the first pass. Without such mail the key says "Repaired, not seen yet", and the answer is "Wait for the next reports", never "Ready". The page never concludes by itself that a sender is repaired. Many small networks that never pass and send little are one decision, never together with a sender that signs with or sends from your domain, has the envelope of a subdomain of it, passed even once, or sent a few days with many messages. Every sender shows every address it holds, with the numbers, in a list that scrolls. Under the senders come the questions about mail that is sent rarely, the doubts with a step each, and one section "Evidence" with the tables per day, per address, the records as reported and the reports with who sent each, and every file with what became of it. The list of files stays closed when all files were read. Each table can be saved as CSV.
 
 ### What it says
 
@@ -42,6 +42,7 @@ The answer is built from the senders and is one of these:
 | Not enough evidence yet | The reports are not enough. Every reason ends in one step: choose a longer period, add reports, repair a file, or for a very small domain how long to go on and what test mail to send |
 | Senders need your decision | Some sender has refused mail and you have not decided about it |
 | Senders of yours would be refused | You said "Still to do". Repair them first |
+| Wait for the next reports | You said "Repaired" for a sender of which no mail has passed since its last failure |
 | One question left | The list of mail that is sent rarely is not ticked |
 | Ready for p=reject, if the senders you marked are repaired or not yours | Everything is decided. The answer names how many senders you marked, and the first line still counts their mail |
 

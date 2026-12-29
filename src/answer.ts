@@ -1,5 +1,9 @@
 import { type Facts, type Group, length, period, plural } from './analyze.ts';
 
+function insideOf(domain: string, other: string): boolean {
+  return other === domain || other.endsWith(`.${domain}`);
+}
+
 const needs = {
   days: 14,
   messages: 100,
@@ -48,6 +52,7 @@ export type SenderView = {
   readonly stream: string;
   readonly dates: string;
   readonly proposed: string;
+  readonly passed: number;
   readonly strong: string;
   readonly choice: Choice | undefined;
   readonly sure: boolean;
@@ -55,7 +60,7 @@ export type SenderView = {
 };
 
 export type Answer = {
-  readonly state: 'evidence' | 'decide' | 'repair' | 'rare' | 'ready';
+  readonly state: 'evidence' | 'decide' | 'repair' | 'wait' | 'rare' | 'ready';
   readonly title: string;
   readonly line: string;
   readonly covered: string;
@@ -119,26 +124,23 @@ function describe(group: Group, facts: Facts): { text: string; action: string } 
       action: 'Check the From domain and the alignment setting (adkim, aspf) in your DMARC record.',
     };
   }
+  if (group.ownFailed) {
+    const name =
+      group.identity === 'none' ? 'the program that sends from these addresses' : group.sender;
+    return {
+      text: `Your own signature is on this mail and failed${group.identity === 'spf' ? `, and SPF passes for ${group.sender}` : ''}.${where}`,
+      action: `Is ${name} a service you use? If yes, it is your own service with a wrong key: check its DKIM record, the key and the selector, and send again. If no, it is a mailing list or a forwarder that changed the mail on the way: ask whoever runs it to keep your signature intact, or answer there from an address that does not need it. Mail that stays like this is refused under p=reject.`,
+    };
+  }
   if (group.identity === 'none') {
-    const shown = group.addressList.slice(0, 4).join(', ');
+    const shown = group.addressList
+      .slice(0, 4)
+      .map((item) => item.ip)
+      .join(', ');
     return {
       text: `Nothing passes for mail from ${shown}${group.addresses > 4 ? ` and ${group.addresses - 4} more addresses` : ''}.${where}`,
       action:
         'If one of these addresses is a server or program of yours, publish SPF or DKIM for it. If not, it is somebody else and will be refused, which is what you want.',
-    };
-  }
-  if (group.ownFailed && group.identity === 'spf') {
-    if (group.receivers >= 2 && group.addresses >= 3) {
-      return {
-        text: `Probably a mailing list or forwarder: your own signature is on the mail from several addresses and failed on the way, and SPF passes for ${group.sender}.${where}`,
-        action:
-          'Under p=reject such mail is refused, and you cannot repair it. Decide whether you can live with that.',
-      };
-    }
-    return {
-      text: `Your own signature is on this mail and failed, and SPF passes for ${group.sender}.${where}`,
-      action:
-        'If this is your newsletter or program: check its DKIM record, the key and the selector. If it is a mailing list or forwarder: you cannot repair it, and p=reject refuses it.',
     };
   }
   const how =
@@ -171,7 +173,10 @@ function bundle(members: readonly Group[]): Group {
     ),
     lastFailingDay: members.reduce((most, group) => Math.max(most, group.lastFailingDay), 0),
     addresses: sum((group) => group.addresses),
-    addressList: members.flatMap((group) => group.addressList).slice(0, 50),
+    addressList: members.flatMap((group) => group.addressList),
+    lastFailingEnd: members.reduce((most, group) => Math.max(most, group.lastFailingEnd), 0),
+    passedFrom: 0,
+    passedCount: 0,
     fromDomains: union((group) => group.fromDomains).slice(0, 3),
     signers: [],
     envelopes: union((group) => group.envelopes).slice(0, 3),
@@ -242,7 +247,12 @@ export function decide(
     }
   } else {
     const rate = passing / spanDays;
-    const days = rate > 0 ? Math.ceil((needs.messages - passing) / rate) : 0;
+    const shortWay = rate > 0 ? Math.ceil((needs.messages - passing) / rate) : 0;
+    const longWay =
+      rate > 0
+        ? Math.ceil(Math.max((needs.longMessages - passing) / rate, needs.longDays - spanDays, 0))
+        : 0;
+    const days = Math.min(shortWay, longWay);
     steps.push({
       text:
         passing === 0
@@ -270,9 +280,17 @@ export function decide(
   }
 
   const refusing = facts.groups.filter((group) => refusedOf(group) > 0);
+  const ownLooking = (group: Group) =>
+    [...group.fromDomains, ...group.envelopes].some(
+      (name) => name !== facts.domain && insideOf(facts.domain, name),
+    ) ||
+    (group.failingDays <= 3 && refusedOf(group) >= 5);
   const small = refusing.filter(
     (group) =>
-      group.identity === 'none' && strongWhy(group) === '' && refusedOf(group) <= needs.bundle,
+      group.identity === 'none' &&
+      strongWhy(group) === '' &&
+      !ownLooking(group) &&
+      refusedOf(group) <= needs.bundle,
   );
   const bundled = small.length >= 3 ? small : [];
   const rows: { group: Group; members: readonly Group[] }[] = [
@@ -298,6 +316,7 @@ export function decide(
       stream: '',
       dates: '',
       proposed: '',
+      passed: 0,
       strong,
       choice,
       sure,
@@ -319,18 +338,23 @@ export function decide(
       kind: 'refused',
       share: share(group.failing + group.explained, group.messages),
       stream: streamOf(group),
-      dates: `${dayText(group.firstFailingDay)} to ${dayText(group.lastFailingDay)}`,
-      proposed: dayText(group.lastFailingDay + 1),
+      dates: `${dayText(group.firstFailingDay)} to ${dayText(Math.max(group.lastFailingDay, Math.floor((group.lastFailingEnd - 1) / day)))}`,
+      proposed: group.passedFrom > 0 ? dayText(group.passedFrom) : '',
+      passed: group.passedCount,
       open: choice === undefined || (choice === 'notMine' && strong !== '' && !sure),
     };
   });
   const refusedViews = senders.filter((view) => view.kind === 'refused');
   const refusedIn = refusedViews.reduce((sum, view) => sum + view.inPeriod, 0);
   const outside = refusedViews.reduce((sum, view) => sum + view.outside, 0);
-  const decidedViews = refusedViews.filter((view) => !view.open && view.choice !== 'todo');
+  const decidedViews = refusedViews.filter(
+    (view) =>
+      !view.open && view.choice !== 'todo' && !(view.choice === 'repaired' && view.proposed === ''),
+  );
   const ticked = decidedViews.reduce((sum, view) => sum + view.inPeriod, 0);
   const open = refusedViews.filter((view) => view.open);
   const todo = refusedViews.filter((view) => view.choice === 'todo');
+  const waiting = refusedViews.filter((view) => view.choice === 'repaired' && view.proposed === '');
   const rareLeft = rareMail.length - choices.rare.size;
 
   const doubts: Step[] = [];
@@ -413,6 +437,9 @@ export function decide(
   } else if (todo.length > 0) {
     state = 'repair';
     title = `${already}${plural(todo.length, 'sender')} of yours would be refused: repair ${todo.length === 1 ? 'it' : 'them'} first`;
+  } else if (waiting.length > 0) {
+    state = 'wait';
+    title = `${already}Wait for the next reports: no mail of ${plural(waiting.length, 'sender')} you marked as repaired has passed yet`;
   } else if (rareLeft > 0) {
     state = 'rare';
     title = `${already}One question left: mail that is sent rarely`;

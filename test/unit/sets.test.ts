@@ -120,22 +120,59 @@ test('not mine for a sender under the own domain needs a second answer, and the 
   expect(sure.answer.line).toMatch(/of them from senders you decided about/);
 });
 
-test('repaired and not mine are both named in the yes, and a sender still to do is never a yes', async () => {
+test('not mine and repaired with proof are both named in the yes, and a sender still to do is never a yes', async () => {
   const key = '41 small company with list and service';
   const { answer } = await run(key);
-  const entries: Record<string, 'repaired' | 'notMine'> = {};
-  for (const [index, view] of answer.senders.filter((item) => item.kind === 'refused').entries()) {
-    entries[view.group.sender] = index === 0 ? 'repaired' : 'notMine';
+  const entries: Record<string, 'notMine'> = {};
+  for (const view of answer.senders.filter((item) => item.kind === 'refused')) {
+    entries[view.group.sender] = 'notMine';
   }
   const sure = answer.senders.filter((item) => item.strong !== '').map((item) => item.group.sender);
   const done = await run(key, { choices: decided(entries, sure) });
   expect(done.answer.title).toMatch(
-    /^Ready for p=reject, if the 1 sender you marked as repaired is repaired and the \d senders you ticked are not yours/,
+    /^Ready for p=reject, if the \d senders you ticked are not yours/,
+  );
+  const proof = await run('18 service failed until day 9, fixed after', {
+    choices: decided({ 'invoice.test': 'repaired' }),
+  });
+  expect(proof.answer.title).toBe(
+    'Ready for p=reject, if the 1 sender you marked as repaired is repaired',
   );
   const todo = await run('04 own web shop, 10 addresses in one /24, every day, nothing passes', {
     choices: decided({ '198.51.100.0/24, unknown': 'todo' }),
   });
   expect(todo.answer.state).toBe('repair');
+});
+
+test('repaired is offered with a date only when mail of the sender passed after its last failure, and then it is the date of the first pass', async () => {
+  const fixed = await run('18 service failed until day 9, fixed after');
+  const view = find(fixed.answer, 'invoice.test');
+  expect(view.proposed).toBe('2026-12-08');
+  expect(view.passed).toBe(3000);
+  expect(view.dates).toBe('2026-11-28 to 2026-12-07');
+  const never = await run(
+    'P01 service "repaired" by the owner on 20 Dec, still failing yesterday, nothing passes since',
+    {
+      choices: decided({ 'invoice.test': 'repaired' }),
+    },
+  );
+  const stuck = find(never.answer, 'invoice.test');
+  expect(stuck.proposed).toBe('');
+  expect(stuck.passed).toBe(0);
+  expect(never.answer.state).toBe('wait');
+  expect(never.answer.title).toBe(
+    'Wait for the next reports: no mail of 1 sender you marked as repaired has passed yet',
+  );
+  expect(never.answer.title).not.toMatch(/ready/i);
+});
+
+test('the date of the repair is after the end of the last report with a failure, also for weekly reports', async () => {
+  const { answer } = await run(
+    'P10 weekly reports of one receiver, service failed until the end of the last week',
+  );
+  const view = find(answer, 'invoice.test');
+  expect(view.proposed).toBe('');
+  expect(view.dates.split(' to ')[1]).toBe('2026-12-25');
 });
 
 test('the list of mail that is sent rarely has to be ticked before a yes', async () => {
@@ -305,19 +342,22 @@ test('a sender that fails outside the period stays in the list with its dates, a
   expect(find(all.answer, 'invoice.test').inPeriod).toBe(480);
 });
 
-test('mail with a failed own signature gets both possibilities, and is called a list only when many addresses show it to several receivers', async () => {
-  const news = await run(
+test('every failed own signature has one text: what it can be, how to tell, and a step for each', async () => {
+  for (const key of [
     'N05 own newsletter with a broken key: own signature fails, SPF passes for the service',
-  );
-  const view = find(news.answer, 'bounce.newsletter.test');
-  expect(view.text).toBe(
-    'Your own signature is on this mail and failed, and SPF passes for bounce.newsletter.test.',
-  );
-  expect(view.action).toMatch(
-    /If this is your newsletter or program: check its DKIM record, the key and the selector\. If it is a mailing list or forwarder: you cannot repair it/,
-  );
-  const lists = await run('10 mailing list, no reason given');
-  expect(find(lists.answer, 'lists.example.net').action).toMatch(/check its DKIM record/);
+    'P02 own newsletter, broken key, service sends from four addresses',
+    '10 mailing list, no reason given',
+  ]) {
+    const { answer } = await run(key);
+    const view = answer.senders.find((item) => item.group.ownFailed && item.refused > 0);
+    expect(view?.text, key).toMatch(/^Your own signature is on this mail and failed/);
+    expect(view?.action, key).toMatch(
+      /^Is .+ a service you use\? If yes, it is your own service with a wrong key: check its DKIM record, the key and the selector, and send again\. If no, it is a mailing list or a forwarder that changed the mail on the way/,
+    );
+    expect(JSON.stringify(answer), key).not.toMatch(
+      /cannot repair|can not repair|Probably a mailing list/i,
+    );
+  }
 });
 
 test('many networks that never pass and send little are one decision, with the list to see', async () => {
@@ -338,7 +378,7 @@ test('a sender of the owner behind a busier stranger in the same network shows a
   const { answer } = await run('N07 own web shop behind a busier stranger in the same /24');
   const view = find(answer, '198.51.100.0/24, unknown');
   expect(view.group.addressList).toHaveLength(9);
-  expect(view.group.addressList.join(' ')).toMatch(/198\.51\.100\.40/);
+  expect(view.group.addressList.map((item) => item.ip)).toContain('198.51.100.40');
 });
 
 test('a pass that contradicts the signatures is named with the sender, and every doubt has a step', async () => {
@@ -397,4 +437,83 @@ test('the same set gives the same answer twice', async () => {
   const a = await run('04 own web shop, 10 addresses in one /24, every day, nothing passes');
   const b = await run('04 own web shop, 10 addresses in one /24, every day, nothing passes');
   expect(a.answer).toEqual(b.answer);
+});
+
+test('a sender with a strong sign of being the owner stays out of a bundle, and so do senders of more than fifty messages, and fewer than three networks are no bundle', async () => {
+  const strong = await run('Q01 own server fails once between three forged networks');
+  const bundleOf = (answer: Answer) => answer.senders.filter((view) => view.members.length > 0);
+  expect(bundleOf(strong.answer)).toHaveLength(1);
+  expect(bundleOf(strong.answer)[0]?.members).toHaveLength(3);
+  expect(
+    strong.answer.senders.find((view) => view.group.sender === '192.0.2.0/24, unknown'),
+  ).toMatchObject({ kind: 'refused', members: [] });
+  const large = await run(
+    'Q02 one stranger network sends more than fifty messages between three small ones',
+  );
+  expect(bundleOf(large.answer)).toHaveLength(1);
+  expect(bundleOf(large.answer)[0]?.members).toHaveLength(3);
+  const two = await run('P04 own invoices 42 messages once, two small strangers');
+  expect(bundleOf(two.answer)).toHaveLength(0);
+  expect(
+    two.answer.senders.find((view) => view.group.sender === '198.51.101.0/24, unknown')?.group
+      .addresses,
+  ).toBe(1);
+});
+
+test('small monthly invoices of the owner stand on their own between many forged networks', async () => {
+  for (const key of [
+    'P03 own invoices, 6 messages once, between 60 forged networks with 15 each',
+    'P04 own invoices 42 messages once, two small strangers',
+    'P11 ordinary company: shop unidentified, newsletter signs as itself, monthly invoices, 40 forged networks, a list, a forwarder',
+    'P12 own shop from pay.example.com with 40 messages between four strangers',
+  ]) {
+    const { answer } = await run(key);
+    const invoices = answer.senders.find((view) =>
+      view.group.addressList.some((item) => item.ip.startsWith('198.51.101.')),
+    );
+    expect(invoices?.members, key).toEqual([]);
+    expect(invoices?.open, key).toBe(true);
+  }
+});
+
+test('a group holds every address it has, with the numbers', async () => {
+  const { answer } = await run(
+    'P09 one stranger network of 70 addresses in a /24 with the own shop as the smallest',
+  );
+  const view = find(answer, '198.51.100.0/24, unknown');
+  expect(view.group.addresses).toBe(71);
+  expect(view.group.addressList).toHaveLength(71);
+  expect(view.group.addressList.map((item) => item.ip)).toContain('198.51.100.40');
+  const bundle = await run(
+    'P03 own invoices, 6 messages once, between 60 forged networks with 15 each',
+  );
+  const grouped = bundle.answer.senders.find((item) => item.members.length > 0);
+  expect(grouped?.group.addressList).toHaveLength(grouped?.group.addresses ?? -1);
+});
+
+test('the small domain date is the earlier of the two rules', async () => {
+  const { answer } = await run('P08 same, 90 days, two receivers', { days: 60 });
+  const step = answer.steps[0];
+  expect(step?.text).toMatch(/^Only \d+ messages of yours pass in/);
+  expect(step?.action).toMatch(/take about \d+ more days, until about 20\d\d-\d\d-\d\d/);
+  const days = Number(/about (\d+) more days/.exec(step?.action ?? '')?.[1]);
+  expect(days).toBeLessThan(20);
+});
+
+test('receivers that state fields differently are no change of policy, and one that really changes is', async () => {
+  const same = await run('P06 receivers state fields differently, nothing changed');
+  expect(same.facts.policyChanged).toBe(false);
+  const changed = await run(
+    '14 policy strict since last day, service signs with subdomain, sent until day 28',
+  );
+  expect(changed.facts.policyChanged).toBe(true);
+});
+
+test('mail that passed before the last failure is no proof of a repair', async () => {
+  const { answer } = await run(
+    'Q03 own service passed until day 20, fails from day 21 on, nothing passes after',
+  );
+  const view = find(answer, 'invoice.test');
+  expect(view.proposed).toBe('');
+  expect(view.passed).toBe(0);
 });

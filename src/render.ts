@@ -195,29 +195,59 @@ function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTML
     h(
       'p',
       { 'data-part': 'when' },
-      `From ${say(view.dates.split(' to ')[0] ?? '')} to ${say(view.dates.split(' to ')[1] ?? '')}${view.stream === '' ? '' : `. ${say(view.stream, 300)}`}`,
+      `Refused from ${say(view.dates.split(' to ')[0] ?? '')} to ${say(view.dates.split(' to ')[1] ?? '')}${view.stream === '' ? '' : `. Mail ${say(view.stream, 300)}`}`,
     ),
+    view.passed > 0 &&
+      h(
+        'p',
+        { 'data-part': 'when' },
+        `Mail of it passed after that: ${number(view.passed)} messages since ${view.proposed}`,
+      ),
     h('p', { 'data-part': 'text' }, say(view.text)),
     view.action !== '' && h('p', { 'data-part': 'action' }, say(view.action)),
-    (view.members.length > 0 || group.addresses > 4) &&
-      section(
-        `The ${number(group.addresses)} addresses`,
-        h('ul', {}, ...group.addressList.map((item) => h('li', {}, say(item, 80)))),
+    h(
+      'ul',
+      {
+        'data-part': 'addresses',
+        tabindex: '0',
+        'aria-label': `The ${number(group.addresses)} addresses of ${name}`,
+      },
+      ...group.addressList.map((item) =>
+        h(
+          'li',
+          {},
+          say(
+            `${item.ip}: ${number(item.count)} messages, ${dayText(item.first)} to ${dayText(item.last)}${item.from === '' ? '' : `, From ${item.from}`}${item.signers === '' ? '' : `, signed by ${item.signers}`}`,
+            300,
+          ),
+        ),
       ),
+    ),
     h(
       'div',
       { 'data-part': 'choice', role: 'group', 'aria-label': `Is ${name} yours?` },
       h(
         'p',
         {},
-        `Is ${name} yours? ${number(view.refused)} messages in all the reports${group.addresses > 1 ? `, from ${number(group.addresses)} addresses` : ''}`,
+        view.members.length > 0
+          ? `Is any of these ${number(view.members.length)} networks yours? ${number(view.refused)} messages in all the reports, from ${number(group.addresses)} addresses, all listed above`
+          : `Is ${name} yours? ${number(view.refused)} messages in all the reports${group.addresses > 1 ? `, from ${number(group.addresses)} addresses, all listed above` : ''}`,
       ),
       h(
         'div',
         { 'data-part': 'keys' },
-        pick('repaired', `Repaired, from ${view.proposed}`),
-        pick('notMine', 'Not mine'),
-        pick('todo', 'Still to do'),
+        ...(view.members.length > 0
+          ? [pick('notMine', 'None of them is mine'), pick('todo', 'One of them is mine')]
+          : [
+              pick(
+                'repaired',
+                view.proposed === ''
+                  ? 'Repaired, not seen yet'
+                  : `Repaired, passing since ${view.proposed}`,
+              ),
+              pick('notMine', 'Not mine'),
+              pick('todo', 'Still to do'),
+            ]),
       ),
       view.choice === 'notMine' &&
         view.strong !== '' &&

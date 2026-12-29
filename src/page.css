@@ -266,11 +266,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-[data-part="text"],
-[data-part="action"] {
-  max-inline-size: 60ch;
-}
-
 [data-part="action"] {
   color: var(--text-muted);
 }
@@ -440,23 +435,6 @@ tbody tr:last-child td {
   body {
     padding: var(--space-6);
   }
-
-  [data-part="senders"] > li[data-kind="refused"] {
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--space-6);
-    align-items: start;
-  }
-
-  [data-part="senders"] > li[data-kind="refused"] > [data-part="sender"],
-  [data-part="senders"] > li[data-kind="refused"] > [data-part="text"],
-  [data-part="senders"] > li[data-kind="refused"] > [data-part="action"] {
-    grid-column: 1;
-  }
-
-  [data-part="senders"] > li[data-kind="refused"] > [data-part="choice"] {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-  }
 }
 
 [data-part="domain"] > :not(details) {
@@ -471,4 +449,14 @@ tbody tr:last-child td {
 [data-part="more"] h3 {
   margin-block: var(--space-4) var(--space-2);
   font-size: var(--text-body);
+}
+
+[data-part="addresses"] {
+  max-block-size: 12rem;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+  border: var(--border-thin) solid var(--rule);
+  border-radius: var(--radius-small);
+  font-family: var(--font-code);
+  font-size: var(--text-small);
+  overflow: auto;
 }
