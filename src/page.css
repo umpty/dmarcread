@@ -45,13 +45,6 @@ body {
   margin-inline: auto;
 }
 
-.trial {
-  padding-block: var(--space-2);
-  border-block: var(--border-thin) solid var(--rule);
-  color: var(--text-muted);
-  font-size: var(--text-small);
-}
-
 .intake {
   display: grid;
   gap: var(--space-4);

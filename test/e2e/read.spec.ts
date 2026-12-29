@@ -85,11 +85,6 @@ test('a folder of reports gives an answer built from the senders, and each sende
   await expect(page.getByText('1 sender of yours would be refused: repair it first')).toBeVisible();
 });
 
-test('the page says in one line that it is a trial version', async ({ page }) => {
-  await page.goto('');
-  await expect(page.getByText('Trial version: do not rely on the answers yet')).toBeVisible();
-});
-
 test('single files are read, and a file that cannot be read is named', async ({ page }) => {
   put('good.xml', bytes(xml({ rows: [aligned] })));
   put('cut.xml.gz', (await gzip(bytes(xml({ rows: [aligned] })))).slice(0, 80));

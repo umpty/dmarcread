@@ -4,8 +4,6 @@
 
 Reads a folder of DMARC reports in the browser and says whether you may go to p=reject.
 
-Not released yet.
-
 ## Install and update
 
 Open <https://umpty.org/dmarcread/>. A reload is the update.
