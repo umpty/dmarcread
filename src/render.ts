@@ -1,19 +1,20 @@
+import { type Facts, period, type Result } from './analyze.ts';
 import {
   type Answer,
-  blocking,
+  type Choice,
+  type Choices,
   decide,
-  type Facts,
-  type Group,
-  period,
-  type Result,
-} from './analyze.ts';
+  newChoices,
+  rareMail,
+  type SenderView,
+} from './answer.ts';
 import { toCsv } from './csv.ts';
 import { type Child, h } from './dom.ts';
 import { safe } from './safe.ts';
 
 const firstRows = 200;
 
-export type Choices = Map<string, Set<string>>;
+export type State = { days: number; readonly choices: Map<string, Choices> };
 
 type Cell = string | number | Node;
 
@@ -132,57 +133,163 @@ function section(title: string, ...children: readonly Child[]): HTMLElement {
 }
 
 function list(items: readonly string[]): HTMLElement | false {
-  return items.length > 0 && h('ul', {}, ...items.map((item) => h('li', {}, safe(item, 300))));
+  return items.length > 0 && h('ul', {}, ...items.map((item) => h('li', {}, safe(item, 600))));
+}
+
+function say(text: string, limit = 600): string {
+  return safe(text, limit);
+}
+
+function senderRow(view: SenderView, choices: Choices, redraw: () => void): HTMLElement {
+  const { group } = view;
+  const name = say(group.sender, 100);
+  const head = h(
+    'p',
+    { 'data-part': 'sender' },
+    h('strong', {}, name),
+    ` ${number(group.messages)} messages`,
+  );
+  if (view.kind === 'passes') {
+    return h('li', { 'data-kind': 'passes' }, head, h('p', {}, 'Passes.'));
+  }
+  const decide = (choice: Choice | undefined) => {
+    if (choice === undefined) {
+      choices.decided.delete(group.sender);
+    } else {
+      choices.decided.set(group.sender, choice);
+    }
+    choices.sure.delete(group.sender);
+    redraw();
+  };
+  const pick = (choice: Choice, label: string) => {
+    const radio = h('input', {
+      type: 'radio',
+      name: `owner-${say(group.sender, 100)}`,
+      'aria-label': `${label}: ${name}`,
+    });
+    radio.checked = view.choice === choice;
+    radio.addEventListener('change', () => decide(choice));
+    return h('label', {}, radio, ` ${label}`);
+  };
+  const sure = h('input', { type: 'checkbox', 'aria-label': `I am sure it is not mine: ${name}` });
+  sure.checked = view.sure;
+  sure.addEventListener('change', () => {
+    if (sure.checked) {
+      choices.sure.add(group.sender);
+    } else {
+      choices.sure.delete(group.sender);
+    }
+    redraw();
+  });
+  return h(
+    'li',
+    { 'data-kind': view.kind },
+    head,
+    h(
+      'p',
+      {},
+      h('strong', {}, `Would be refused: ${number(view.refused)} messages (${view.share}).`),
+      ` ${say(view.text)}`,
+    ),
+    view.action !== '' && h('p', {}, say(view.action)),
+    view.kind === 'refused' &&
+      h(
+        'div',
+        { 'data-part': 'choice', role: 'group', 'aria-label': `Is ${name} yours?` },
+        h('p', {}, h('strong', {}, `Is ${name} yours? (${number(view.refused)} messages)`)),
+        pick('mine', 'Mine'),
+        pick('notMine', 'Not mine'),
+        view.choice === 'notMine' &&
+          view.strong !== '' &&
+          h('label', {}, sure, ` Ask again: ${say(view.strong)}. I am sure it is not mine`),
+      ),
+  );
 }
 
 function verdict(answer: Answer): HTMLElement {
   return h(
     'div',
-    { 'data-part': 'verdict', 'data-state': answer.clear ? 'open' : 'stopped', role: 'status' },
-    h('p', { 'data-part': 'title' }, safe(answer.title, 400)),
-    list(answer.reasons.map((reason) => reason)),
+    { 'data-part': 'verdict', 'data-state': answer.state, role: 'status' },
+    h('p', { 'data-part': 'line' }, say(answer.line)),
+    h('p', { 'data-part': 'title' }, say(answer.title, 400)),
+    answer.steps.length > 0 &&
+      h(
+        'ul',
+        {},
+        ...answer.steps.map((step) =>
+          h('li', {}, h('span', {}, say(step.text)), ' ', h('strong', {}, say(step.action))),
+        ),
+      ),
   );
 }
 
-function sendersTable(facts: Facts, ignored: Set<string>, change: () => void): HTMLElement {
-  const stops = new Set(blocking(facts, ignored).map((group) => group.sender));
-  const rows = facts.groups.map((group: Group) => {
-    const box = h('input', {
-      type: 'checkbox',
-      'aria-label': `Not mine: ${safe(group.sender, 80)}`,
-    });
-    box.checked = ignored.has(group.sender);
-    box.addEventListener('change', () => {
-      if (box.checked) {
-        ignored.add(group.sender);
-      } else {
-        ignored.delete(group.sender);
-      }
-      change();
-    });
-    return [
-      group.sender,
-      group.messages,
-      percent(group.aligned, group.messages),
-      group.days,
-      stops.has(group.sender) ? 'stops it' : group.failing > 0 ? 'seen, not counted' : '',
-      group.hint,
-      group.failing > 0 ? box : '',
-    ];
-  });
+function rareList(choices: Choices, redraw: () => void, answer: Answer): HTMLElement {
+  return h(
+    'div',
+    { 'data-part': 'rare', role: 'group', 'aria-label': 'Mail that is sent rarely' },
+    h('p', {}, h('strong', {}, 'Mail that is sent rarely')),
+    h(
+      'p',
+      {},
+      `${say(answer.covered)}. Tick each kind that is in the senders above or that you do not send.`,
+    ),
+    ...rareMail.map((label, index) => {
+      const box = h('input', { type: 'checkbox' });
+      box.checked = choices.rare.has(index);
+      box.addEventListener('change', () => {
+        if (box.checked) {
+          choices.rare.add(index);
+        } else {
+          choices.rare.delete(index);
+        }
+        redraw();
+      });
+      return h('label', {}, box, ` ${label}`);
+    }),
+  );
+}
+
+function periodButtons(state: State, views: readonly Result[], redraw: () => void): HTMLElement {
+  return h(
+    'div',
+    { 'data-part': 'period', role: 'group', 'aria-label': 'Period' },
+    ...[...views]
+      .sort((a, b) => (a.days || 9999) - (b.days || 9999))
+      .map((view) => {
+        const button = h(
+          'button',
+          { type: 'button', class: 'plain', 'aria-pressed': String(view.days === state.days) },
+          view.days === 0 ? 'All reports' : `Last ${view.days} days`,
+        );
+        button.addEventListener('click', () => {
+          state.days = view.days;
+          redraw();
+        });
+        return button;
+      }),
+  );
+}
+
+function sendersTable(answer: Answer): HTMLElement {
   return table(
     'Senders',
     [
       { head: 'Sender' },
       { head: 'Messages', numeric: true },
+      { head: 'Refused', numeric: true },
       { head: 'Aligned', numeric: true },
       { head: 'Days', numeric: true },
-      { head: 'Effect' },
       { head: 'Note' },
-      { head: 'Not mine' },
     ],
-    rows,
-    rows.length,
+    answer.senders.map((view) => [
+      view.group.sender,
+      view.group.messages,
+      view.refused,
+      percent(view.group.aligned, view.group.messages),
+      view.group.days,
+      view.text,
+    ]),
+    answer.senders.length,
   );
 }
 
@@ -199,13 +306,23 @@ function policyText(facts: Facts): string {
   return parts.filter(Boolean).join(' ');
 }
 
-function domainSection(facts: Facts, result: Result, choices: Choices, now: number): HTMLElement {
-  const ignored = choices.get(facts.domain) ?? new Set<string>();
-  choices.set(facts.domain, ignored);
-  const answer = decide(facts, now, result.failed, ignored);
+function domainSection(
+  facts: Facts,
+  views: readonly Result[],
+  state: State,
+  now: number,
+  redrawAll: () => void,
+): HTMLElement {
+  const result = views.find((view) => view.days === state.days) ?? views[0];
+  const choices = state.choices.get(facts.domain) ?? newChoices();
+  state.choices.set(facts.domain, choices);
+  const unread = (result?.files ?? [])
+    .filter((file) => file.status === 'failed')
+    .map((file) => file.name);
+  const answer = decide(facts, now, unread, choices);
   const redraw = () => {
     const label = document.activeElement?.getAttribute('aria-label');
-    const next = domainSection(facts, result, choices, now);
+    const next = domainSection(facts, views, state, now, redrawAll);
     element.replaceWith(next);
     const box = [...next.querySelectorAll('input[aria-label]')].find(
       (candidate) => candidate.getAttribute('aria-label') === label,
@@ -218,11 +335,19 @@ function domainSection(facts: Facts, result: Result, choices: Choices, now: numb
     'section',
     { 'data-part': 'domain' },
     h('h2', {}, safe(facts.domain, 100)),
-    h('p', { 'data-part': 'covered' }, safe(answer.covered, 300)),
-    h('p', { 'data-part': 'policy' }, safe(policyText(facts), 200)),
     verdict(answer),
-    sendersTable(facts, ignored, redraw),
+    h('p', { 'data-part': 'covered' }, say(answer.covered)),
+    periodButtons(state, views, redrawAll),
+    h('p', { 'data-part': 'policy' }, safe(policyText(facts), 200)),
+    h(
+      'ul',
+      { 'data-part': 'senders' },
+      ...answer.senders.map((view) => senderRow(view, choices, redraw)),
+    ),
+    rareList(choices, redraw, answer),
+    list(answer.doubts),
     list(answer.notes),
+    section('Senders as a table', sendersTable(answer)),
     section(
       'Days',
       table(
@@ -356,14 +481,20 @@ function filesSection(result: Result): HTMLElement {
 }
 
 /** Shows what was found. Everything from the reports goes in as text. */
-export function show(root: HTMLElement, result: Result, choices: Choices, now: number): void {
+export function show(root: HTMLElement, views: readonly Result[], state: State, now: number): void {
+  const result = views.find((view) => view.days === state.days) ?? views[0];
+  if (result === undefined) {
+    return;
+  }
+  state.days = result.days;
+  const redraw = () => show(root, views, state, now);
   const domains = result.domains.slice(0, 50);
   const hidden = result.domains.length - domains.length;
   root.replaceChildren(
     ...(result.domains.length === 0
       ? [h('p', { 'data-part': 'covered', role: 'status' }, 'No report was found')]
       : []),
-    ...domains.map((facts) => domainSection(facts, result, choices, now)),
+    ...domains.map((facts) => domainSection(facts, views, state, now, redraw)),
     ...(hidden > 0
       ? [h('p', { 'data-part': 'covered' }, `${number(hidden)} more domains are not shown`)]
       : []),

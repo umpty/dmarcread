@@ -8,43 +8,52 @@ Not released yet.
 
 ## Install and update
 
-Open <https://umpty.github.io/dmarcread/>. A reload is the update.
+Open <https://umpty.org/dmarcread/>. A reload is the update.
 
 To host it yourself, unpack `dmarcread-v<version>.tar.gz` from the [latest release](https://github.com/umpty/dmarcread/releases/latest) and serve the directory in it with any web server. Replace the directory to update.
 
 ## Usage
 
-Save the report mails of a few weeks into one folder, the attachments as they came: `.xml`, `.xml.gz`, `.zip`, or the mails themselves as `.eml`. Open the page, choose the folder or drop it on the page.
+Save the report mails of the last month or two into one folder, the attachments as they came: `.xml`, `.xml.gz`, `.zip`, or the mails themselves as `.eml` or a mailbox file (`.mbox`), also zipped or forwarded. Open the page, choose the folder or drop it on the page.
 
 ```
-example.com   1 to 24 November 2026, 72 reports from 3 receivers, 4,788 messages
-720 messages of 4,788 in these reports would be refused
-  1 sender fails: provider.test
+example.com
+720 of 4,788 messages in these reports would be refused
+2 senders with refused mail need your decision: yours or not
+The reports run from 1 to 24 November 2026: 72 reports from 3 receivers, 4,788 messages
 
-Sender                     Messages  Aligned
-provider.test                   504      0 %  signs as provider.test: let it sign with example.com
-203.0.113.0/24, unknown         216      0 %  10 addresses, 18 to 27 each, nothing passes: likely forged
-mail.example.com              3,708    100 %
-news.example.com                360    100 %
+provider.test    504 messages, 100 % of its mail would be refused
+  Mail signed as provider.test, not as example.com.
+  If it is your service, let it sign with example.com. If it is a mailing list or forwarder, p=reject refuses it. If it is somebody else, refusing is what you want.
+  Is provider.test yours?  ( ) Mine  ( ) Not mine
+
+203.0.113.0/24, unknown    216 messages, 100 % of its mail would be refused
+  Nothing passes for mail from 203.0.113.12 (27) and 9 more addresses.
+  ...
+mail.example.com    3,708 messages. Passes.
 ```
 
-The page shows this as a heading with the reasons below it and a table of senders. Under it are tables per day, per address, the records as they were reported, the reports with who sent them, and every file with what became of it. Each table can be saved as CSV. A sender that fails and is not yours has a box to tick, and the answer follows.
+The first line always says how many messages in the reports would be refused under p=reject. Under it the page says what is missing, as one question at a time. For every sender with refused mail you answer "Mine" or "Not mine". Under it come the questions about mail that is sent rarely, the tables per day, per address, the records as reported, the reports with who sent each, and every file with what became of it. Each table can be saved as CSV.
 
 ### What it says
 
-For now the page does not say "ready". The first line says how many of the messages in the reports would be refused under p=reject, and the table lists the senders that would be refused. Only you know which of them are yours. A tick on "Not mine" leaves a sender out of the reasons below it and the line at the top still counts it.
+The answer is built from the senders and is one of these:
 
-Under the line are the reasons that the reports are not enough yet. Each is a minimum of evidence and not a promise:
-
-| Needed | Why |
+| Answer | Means |
 |---|---|
-| The reports cover at least 14 days, without a day that has no report | A shorter time shows too little. Mail that is sent monthly or yearly can still be missing from 14 days, and from 30 |
-| At least 100 messages | A few messages say nothing |
-| Two receivers that reported on at least half of the period | One report cannot decide, and anybody can send one |
-| Every file that should hold a report could be read | A file that failed may be the one with the failure |
-| The newest report is at most 14 days old | The answer is for today |
+| Not enough evidence yet | The reports are not enough. Every reason ends in one step: choose a longer period, add reports of some days, repair a file, send yourself a test mail |
+| Senders need your decision | Some sender has refused mail and you have not said whether it is yours |
+| Senders of yours would be refused | You said so. Repair them first |
+| One question left | The list of mail that is sent rarely is not ticked |
+| Ready for p=reject, if the senders you ticked are not yours | Everything is answered. The answer names how many senders you ticked, and the first line still counts their mail |
 
-Mail that a receiver explains with `mailing_list`, `trusted_forwarder` or `local_policy` is counted apart.
+It never says a plain "ready". A sender that is under your own domain, has some mail that passes, sends from an address that also has mail that passes, or carries a failed signature of your domain, asks a second time before "Not mine" counts.
+
+The minimum evidence is: 14 days of reports without a gap of more than three days (receivers send nothing for days without mail), 100 messages (30 when the reports cover 60 days), two receivers that reported on at least half of the period, no unread file, and a newest report of at most 14 days old. The period is the last 30 days of the reports by default, so an old file or a sender that was repaired since does not block. Choose 14, 30, 60, 90 days or all reports.
+
+Fourteen days do not show mail that is sent monthly or yearly. The page asks you to think of invoices, newsletters, yearly mail and programs of others that send as you, and says from when to when the reports run. A yes needs all four ticked.
+
+Mail that a receiver explains with `mailing_list` or `trusted_forwarder` is counted apart but is still mail that p=reject refuses. `local_policy` is failing mail. A report with the same id as another but other contents counts as a report of its own and is named, and the answer says it has doubts. When alignment became stricter during the period, only the reports under the present setting count. `pct` below 100 and `sp` are named in the answer.
 
 ### What it cannot know
 
@@ -56,13 +65,13 @@ Mail that a receiver explains with `mailing_list`, `trusted_forwarder` or `local
 
 - It reads files, and sends nothing. The page has `connect-src 'none'` in its policy, so the browser refuses every connection from it, and it has no server, no storage and no third party. Tested in Chromium, Firefox and WebKit.
 - A file that cannot be read, is cut off, is encrypted, is too large or is a double is named in the table of files, with the reason. Files that are not reports (a PDF, a picture, a TLS report) are named as left out. A file whose name says it is a report and that is not one, is counted as not read.
-- A report that arrives twice, in a zip file, in a mail or under another name, is counted once. The key is the organisation, the report id and the domain. Another report with the same key and other content is named as such, and only the first of them is counted.
+- A report that arrives twice, in a zip file, in a mail or under another name, with the same contents, is counted once.
 - Reports come from strangers. Files are limited to 50 MiB, a file unpacks to at most 64 MiB, all files together to at most 4 GiB, a report has at most 250,000 rows, and all reports together at most 1,000,000 different records. A zip file has at most 1,000 files, a mail 50 attachments, and a drop 20,000 files. A zip file inside a zip file is not opened. Files that go past a limit are named and stop a yes.
 - Names, organisations and every other value from a report are put on the page as text. Control characters, line breaks and characters that hide or reorder text are shown as `<U+202E>`. Text over 80 characters is cut with the whole in a tooltip. In a CSV a cell that a spreadsheet would run as a formula starts with an apostrophe.
 - XML is read by a reader of its own. It expands no entity, refuses a document type that declares one, and refuses a document that is cut off. Both formats are read, the one of RFC 7489 and the one of RFC 9990, with or without its name space. The result that counts is the one that the receiver decided (`policy_evaluated`). A pass of DKIM or SPF for another domain is shown, and is not alignment.
 - The day of a report is the day of the middle of its period, in UTC. A report of more than two days is named, because its days are rough.
 - Addresses of people can be in the reports of somebody who runs a mail server of their own. They stay in the page and in the CSV that you save.
-- Not read: TLS reports and failure reports, Outlook `.msg` files, zip64 and encrypted zip files.
+- Not read: TLS reports and failure reports, Outlook `.msg` files, zip64 and encrypted zip files. A mailbox file is read when it is `mbox`.
 - It does not check DNS or your DMARC record. For one message and why it failed, see [mailwhy](https://github.com/umpty/mailwhy).
 
 ### Measured

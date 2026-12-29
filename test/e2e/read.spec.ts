@@ -43,32 +43,46 @@ async function month(options: Parameters<typeof scenario>[0] = {}): Promise<void
   }
 }
 
-test('a folder of reports gives an answer, and a sender that is not yours can be left out', async ({
+test('a folder of reports gives an answer built from the senders, and each sender is decided by the user', async ({
   page,
 }) => {
   await month({ provider: true });
   await page.goto('');
   await page.locator('#folder').setInputFiles(join(folder, 'reports'));
   await expect(
-    page.getByText(/^900 messages of 6,255 in these reports would be refused/),
-  ).toBeVisible();
-  await expect(page.getByText('1 sender fails: provider.test', { exact: true })).toBeVisible();
-  await expect(page.getByText(/, 90 reports from 3 receivers, 6,255 messages$/)).toBeVisible();
-  const row = page.getByRole('row', { name: /provider\.test/ });
-  await expect(row).toContainText('let it sign with example.com');
-  const box = () => page.getByRole('row', { name: /provider\.test/ }).getByRole('checkbox');
-  await box().focus();
-  await page.keyboard.press('Space');
-  await expect(
-    page.getByText(/^900 messages of 6,255 in these reports would be refused/),
+    page.getByText('900 of 6,255 messages in these reports would be refused', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText(/Left out because you said they are not yours: provider\.test/),
+    page.getByText('2 senders with refused mail need your decision: yours or not'),
   ).toBeVisible();
-  await expect(box()).toBeFocused();
-  await expect(box()).toBeChecked();
+  await expect(
+    page.getByText(/^The reports run from .* 90 reports from 3 receivers/).first(),
+  ).toBeVisible();
+  const sender = page.getByRole('listitem').filter({ hasText: 'Is provider.test yours?' });
+  await expect(sender).toContainText('If it is your service, let it sign with example.com.');
+  const notMine = () => page.getByRole('radio', { name: 'Not mine: provider.test' });
+  await notMine().focus();
   await page.keyboard.press('Space');
-  await expect(page.getByText(/in these reports would be refused/)).toBeVisible();
+  await expect(notMine()).toBeChecked();
+  await expect(notMine()).toBeFocused();
+  await expect(
+    page.getByText(/900 of 6,255 messages .* 630 of them from senders you ticked as not yours/),
+  ).toBeVisible();
+  await expect(page.getByText(/^Ready/)).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Not mine: 203.0.113.0/24, unknown' }).check();
+  for (const label of await page.locator('[data-part="rare"] input').all()) {
+    await label.check();
+  }
+  await expect(
+    page.getByText('Ready for p=reject, if the 2 senders you ticked are not yours'),
+  ).toBeVisible();
+  await page.getByRole('radio', { name: 'Mine: provider.test', exact: true }).check();
+  await expect(page.getByText('1 sender of yours would be refused: repair it first')).toBeVisible();
+});
+
+test('the page says in one line that it is a trial version', async ({ page }) => {
+  await page.goto('');
+  await expect(page.getByText('Trial version: do not rely on the answers yet')).toBeVisible();
 });
 
 test('single files are read, and a file that cannot be read is named', async ({ page }) => {
@@ -224,7 +238,7 @@ test('a large folder is read and the page stays usable', async ({ page }) => {
   await expect(page.getByText(/in these reports would be refused/)).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText(/150 reports from 5 receivers/)).toBeVisible();
+  await expect(page.getByText(/150 reports from 5 receivers/).first()).toBeVisible();
 });
 
 test('the result is accessible and fits a narrow screen', async ({ page }) => {

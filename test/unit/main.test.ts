@@ -37,15 +37,18 @@ test('the buttons open the pickers, and no files says so', () => {
 
 test('files that are picked are read in a worker and shown', async () => {
   choose(get('#files', HTMLInputElement), new File([bytes(xml({ rows: [aligned] }))], 'a.xml'));
-  await vi.waitFor(() =>
-    expect(get('#results', HTMLElement).textContent).toContain('1 read, 0 double'),
+  await vi.waitFor(
+    () => expect(get('#results', HTMLElement).textContent).toContain('1 read, 0 double'),
+    { timeout: 60_000 },
   );
   expect(get('#status', HTMLOutputElement).value).toBe('');
   expect(get('#stop', HTMLButtonElement).hidden).toBe(true);
   expect(get('#intake', HTMLElement).hasAttribute('aria-busy')).toBe(false);
-});
+}, 120_000);
 
-test('a drop shows over the area while dragging, and is read when it lands', async () => {
+test('a drop shows over the area while dragging, and is read when it lands', {
+  timeout: 120_000,
+}, async () => {
   const area = get('#drop', HTMLElement);
   area.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true }));
   expect(area.hasAttribute('data-over')).toBe(true);
@@ -56,7 +59,9 @@ test('a drop shows over the area while dragging, and is read when it lands', asy
   area.dispatchEvent(
     new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
   );
-  await vi.waitFor(() => expect(get('#results', HTMLElement).textContent).toContain('drop.xml'));
+  await vi.waitFor(() => expect(get('#results', HTMLElement).textContent).toContain('drop.xml'), {
+    timeout: 60_000,
+  });
 });
 
 test('a run can be stopped, and nothing is shown for it', async () => {

@@ -1,18 +1,19 @@
 import { expect, test, vi } from 'vitest';
-import { analyze } from '../../src/analyze.ts';
+import { analyzeViews } from '../../src/analyze.ts';
+import type { Choices } from '../../src/answer.ts';
 import { ingest } from '../../src/ingest.ts';
-import { type Choices, show } from '../../src/render.ts';
+import { type State, show } from '../../src/render.ts';
 import { aligned, bytes, scenario, source, xml } from '../support/generate.ts';
 
 async function render(
   files: Parameters<typeof source>[],
-): Promise<{ root: HTMLElement; choices: Choices }> {
+): Promise<{ root: HTMLElement; choices: Map<string, Choices>; state: State }> {
   const root = document.createElement('div');
   document.body.append(root);
-  const choices: Choices = new Map();
-  const result = analyze(await ingest(files.map((args) => source(...args))));
-  show(root, result, choices, Math.floor(Date.now() / 1000));
-  return { root, choices };
+  const views = analyzeViews(await ingest(files.map((args) => source(...args))));
+  const state: State = { days: views[0]?.days ?? 0, choices: new Map() };
+  show(root, views, state, Math.floor(Date.now() / 1000));
+  return { root, choices: state.choices, state };
 }
 
 test('nothing found says so', async () => {
@@ -106,7 +107,7 @@ test('the percentage of aligned mail is never rounded up to all or down to none'
   expect(cells('late.example.com')).toContain('99.9 %');
 });
 
-test('a sender is marked as not yours with the checkbox, and the answer follows', async () => {
+test('a sender is marked as not yours with the radio button, and the answer follows', async () => {
   const { files } = await scenario({
     provider: true,
     from: Math.floor(Date.now() / 1000 / 86400) * 86400 - 31 * 86400,
@@ -114,15 +115,71 @@ test('a sender is marked as not yours with the checkbox, and the answer follows'
   const { root, choices } = await render(
     files.map(({ name, data }): Parameters<typeof source> => [name, data]),
   );
-  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('stopped');
-  const box = root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]');
-  box?.focus();
-  box?.click();
-  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('open');
-  expect(choices.get('example.com')?.has('provider.test')).toBe(true);
+  const state = () => root.querySelector('[data-part="verdict"]')?.getAttribute('data-state');
+  expect(state()).toBe('decide');
+  expect(root.querySelector('[data-part="line"]')?.textContent).toBe(
+    '900 of 6,255 messages in these reports would be refused',
+  );
+  const radio = () =>
+    root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]');
+  radio()?.focus();
+  radio()?.click();
+  expect(choices.get('example.com')?.decided.get('provider.test')).toBe('notMine');
+  expect(root.querySelector('[data-part="line"]')?.textContent).toBe(
+    '900 of 6,255 messages in these reports would be refused, 630 of them from senders you ticked as not yours',
+  );
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Not mine: provider.test');
-  root.querySelector<HTMLInputElement>('input[aria-label="Not mine: provider.test"]')?.click();
-  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('stopped');
+  root.querySelector<HTMLInputElement>('input[aria-label="Mine: provider.test"]')?.click();
+  expect(state()).toBe('decide');
+});
+
+test('the questions about rarely sent mail and the senders are all on the page, whole', async () => {
+  const { files } = await scenario({
+    provider: true,
+    from: Math.floor(Date.now() / 1000 / 86400) * 86400 - 31 * 86400,
+  });
+  const { root } = await render(
+    files.map(({ name, data }): Parameters<typeof source> => [name, data]),
+  );
+  expect(root.querySelectorAll('[data-part="rare"] input[type="checkbox"]')).toHaveLength(4);
+  const text = root.querySelector('[data-part="senders"]')?.textContent ?? '';
+  expect(text).toContain(
+    'If it is your service, let it sign with example.com. If it is a mailing list or forwarder, p=reject refuses it. If it is somebody else, refusing is what you want.',
+  );
+  expect(text).not.toContain('...');
+});
+
+test('a file that could not be read stops the answer on the page, with its name', async () => {
+  const { files } = await scenario({
+    from: Math.floor(Date.now() / 1000 / 86400) * 86400 - 31 * 86400,
+  });
+  const { root } = await render([
+    ...files.map(({ name, data }): Parameters<typeof source> => [name, data]),
+    ['holiday.zip', new Uint8Array([0x50, 0x4b, 3, 4, 9])],
+  ]);
+  expect(root.querySelector('[data-part="verdict"]')?.getAttribute('data-state')).toBe('evidence');
+  expect(root.querySelector('[data-part="verdict"]')?.textContent).toContain('holiday.zip');
+});
+
+test('a period can be chosen', async () => {
+  const { files } = await scenario({
+    days: 40,
+    from: Math.floor(Date.now() / 1000 / 86400) * 86400 - 41 * 86400,
+  });
+  const { root } = await render(
+    files.map(({ name, data }): Parameters<typeof source> => [name, data]),
+  );
+  const buttons = [...root.querySelectorAll('[data-part="period"] button')];
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    'Last 14 days',
+    'Last 30 days',
+    'All reports',
+  ]);
+  expect(root.textContent).toContain('90 reports');
+  buttons
+    .find((button) => button.textContent === 'Last 14 days')
+    ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  expect(root.textContent).toMatch(/42 reports/);
 });
 
 test('a table is saved as CSV through a download, and the address is released afterwards', async () => {

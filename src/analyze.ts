@@ -1,7 +1,5 @@
 import type { Dataset, FileStatus, Line, ReportInfo } from './ingest.ts';
 
-const needs = { days: 14, messages: 100, receivers: 2, age: 14 };
-
 const day = 86400;
 const gapAfter = 12 * 3600;
 const tolerance = 3600;
@@ -14,13 +12,20 @@ export type Group = {
   readonly aligned: number;
   readonly explained: number;
   readonly failing: number;
+  readonly local: number;
   readonly days: number;
   readonly failingDays: number;
+  readonly firstDay: number;
+  readonly lastDay: number;
+  readonly lastFailingDay: number;
   readonly addresses: number;
-  readonly addressMin: number;
-  readonly addressMax: number;
-  readonly hint: string;
+  readonly topAddresses: readonly string[];
+  readonly fromDomains: readonly string[];
   readonly alignedEver: boolean;
+  readonly ownFailed: boolean;
+  readonly addressAligned: boolean;
+  readonly fixed: boolean;
+  readonly inside: boolean;
 };
 
 type Receiver = {
@@ -78,23 +83,24 @@ export type Facts = {
   readonly linesTotal: number;
   readonly emptyPeriods: number;
   readonly longPeriods: number;
+  readonly window: number;
+  readonly available: number;
+  readonly droppedOld: number;
+  readonly droppedMode: number;
+  readonly modeSince: number;
+  readonly conflicts: readonly string[];
+  readonly oddMessages: number;
+  readonly localMessages: number;
 };
 
 export type Result = {
+  readonly days: number;
   readonly domains: readonly Facts[];
   readonly files: readonly FileStatus[];
   readonly failed: number;
   readonly duplicates: number;
   readonly skipped: number;
   readonly read: number;
-};
-
-export type Answer = {
-  readonly clear: boolean;
-  readonly title: string;
-  readonly covered: string;
-  readonly reasons: readonly string[];
-  readonly notes: readonly string[];
 };
 
 function merge(intervals: readonly Gap[], slack: number): Gap[] {
@@ -115,51 +121,11 @@ function total(intervals: readonly Gap[]): number {
   return merge(intervals, 0).reduce((sum, item) => sum + (item.to - item.from), 0);
 }
 
-function spread(group: Pick<Group, 'addresses' | 'addressMax' | 'failing'>): boolean {
-  return group.addresses >= 4 && group.addressMax * 2 < group.failing;
-}
-
 function inside(domain: string, other: string): boolean {
   return other === domain || other.endsWith(`.${domain}`);
 }
 
-function hint(
-  group: Omit<Group, 'hint'>,
-  facts: { domain: string; adkim: string; aspf: string },
-  spanDays: number,
-): string {
-  if (group.failing === 0) {
-    return group.explained > 0
-      ? `${group.explained.toLocaleString('en')} failed with a reason the receiver names`
-      : '';
-  }
-  if (group.identity === 'none') {
-    const only = group.addresses === 1;
-    if (only) {
-      return `one address, nothing passes: is it yours? ${group.failingDays} of ${spanDays} days`;
-    }
-    return `${group.addresses} addresses, ${group.addressMin.toLocaleString('en')} to ${group.addressMax.toLocaleString('en')} each, nothing passes${spread(group) ? ': likely forged' : ': is one of them yours?'}`;
-  }
-  const how = group.identity === 'dkim' ? 'signs' : 'passes SPF';
-  const strict = group.identity === 'dkim' ? facts.adkim === 's' : facts.aspf === 's';
-  if (inside(facts.domain, group.sender) || inside(group.sender, facts.domain)) {
-    return strict && group.sender !== facts.domain
-      ? `${how} as ${group.sender}, and the policy asks for an exact match with ${facts.domain}`
-      : `${how} as ${group.sender}, which belongs to ${facts.domain}, and the receivers still count it as not aligned`;
-  }
-  if (group.alignedEver) {
-    return `some of its mail is aligned and some is not: look at what differs between the two`;
-  }
-  return group.identity === 'dkim'
-    ? `signs as ${group.sender}: let it sign with ${facts.domain}`
-    : `passes SPF as ${group.sender}, not as ${facts.domain}: let it sign with ${facts.domain}`;
-}
-
-function groups(
-  lines: readonly Line[],
-  facts: { domain: string; adkim: string; aspf: string },
-  spanDays: number,
-): Group[] {
+function groups(lines: readonly Line[], domain: string): Group[] {
   type Tally = {
     sender: string;
     identity: 'dkim' | 'spf' | 'none';
@@ -167,10 +133,24 @@ function groups(
     aligned: number;
     explained: number;
     failing: number;
+    local: number;
     days: Set<number>;
     failingDays: Set<number>;
+    lastFailingDay: number;
     addresses: Map<string, number>;
+    fromDomains: Set<string>;
+    ownFailed: boolean;
+    addressAligned: boolean;
+    failedAt: Map<string, number>;
   };
+  const alignedAddresses = new Set<string>();
+  const alignedLast = new Map<string, number>();
+  for (const line of lines) {
+    if (line.aligned) {
+      alignedAddresses.add(line.ip);
+      alignedLast.set(line.ip, Math.max(alignedLast.get(line.ip) ?? 0, line.day));
+    }
+  }
   const by = new Map<string, Tally>();
   for (const line of lines) {
     let tally = by.get(line.sender);
@@ -182,44 +162,74 @@ function groups(
         aligned: 0,
         explained: 0,
         failing: 0,
+        local: 0,
         days: new Set(),
         failingDays: new Set(),
+        lastFailingDay: 0,
         addresses: new Map(),
+        fromDomains: new Set(),
+        ownFailed: false,
+        addressAligned: false,
+        failedAt: new Map(),
       };
       by.set(line.sender, tally);
     }
     tally.messages += line.count;
     tally.days.add(line.day);
     tally.addresses.set(line.ip, (tally.addresses.get(line.ip) ?? 0) + line.count);
+    if (line.headerFrom !== '' && line.headerFrom !== domain && tally.fromDomains.size < 3) {
+      tally.fromDomains.add(line.headerFrom);
+    }
     if (line.aligned) {
       tally.aligned += line.count;
-    } else if (line.explained) {
-      tally.explained += line.count;
     } else {
-      tally.failing += line.count;
+      if (line.explained) {
+        tally.explained += line.count;
+      } else {
+        tally.failing += line.count;
+      }
+      if (line.reasons.split(',').includes('local_policy')) {
+        tally.local += line.count;
+      }
       tally.failingDays.add(line.day);
+      tally.lastFailingDay = Math.max(tally.lastFailingDay, line.day);
+      tally.ownFailed ||= line.ownFailed;
+      tally.addressAligned ||= alignedAddresses.has(line.ip);
+      tally.failedAt.set(line.ip, Math.max(tally.failedAt.get(line.ip) ?? 0, line.day));
     }
   }
   const out = [...by.values()].map((tally) => {
-    const counts = [...tally.addresses.values()];
-    const base = {
+    const days = [...tally.days];
+    const top = [...tally.addresses.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+    return {
       sender: tally.sender,
       identity: tally.identity,
       messages: tally.messages,
       aligned: tally.aligned,
       explained: tally.explained,
       failing: tally.failing,
+      local: tally.local,
       days: tally.days.size,
       failingDays: tally.failingDays.size,
-      addresses: counts.length,
-      addressMin: counts.reduce((least, value) => Math.min(least, value), Number.POSITIVE_INFINITY),
-      addressMax: counts.reduce((most, value) => Math.max(most, value), 0),
+      firstDay: days.reduce((least, value) => Math.min(least, value), days[0] ?? 0),
+      lastDay: days.reduce((most, value) => Math.max(most, value), 0),
+      lastFailingDay: tally.lastFailingDay,
+      addresses: tally.addresses.size,
+      topAddresses: top.map(([ip, count]) => `${ip} (${count.toLocaleString('en')})`),
+      fromDomains: [...tally.fromDomains],
       alignedEver: tally.aligned > 0,
+      ownFailed: tally.ownFailed,
+      addressAligned: tally.addressAligned,
+      fixed: [...tally.failedAt].every(([ip, failed]) => (alignedLast.get(ip) ?? 0) > failed),
+      inside:
+        tally.identity !== 'none' && (inside(domain, tally.sender) || inside(tally.sender, domain)),
     };
-    return { ...base, hint: hint(base, facts, spanDays) };
   });
   return out.sort(
-    (a, b) => b.failing - a.failing || b.messages - a.messages || (a.sender < b.sender ? -1 : 1),
+    (a, b) =>
+      b.failing + b.explained - (a.failing + a.explained) ||
+      b.messages - a.messages ||
+      (a.sender < b.sender ? -1 : 1),
   );
 }
 
@@ -265,6 +275,8 @@ function facts(
   first: ReportInfo,
   reports: readonly ReportInfo[],
   lines: readonly Line[],
+  extra: Pick<Facts, 'window' | 'available' | 'droppedOld' | 'droppedMode' | 'modeSince'>,
+  linesCap: number,
 ): Facts {
   const latest = reports.reduce((best, report) => (report.end >= best.end ? report : best), first);
   const counted = reports.filter(daily);
@@ -278,7 +290,6 @@ function facts(
     .slice(1)
     .map((item, index) => ({ from: joined[index]?.to ?? 0, to: item.from }));
   const span = counted.length > 0 ? end - begin : 0;
-  const spanDays = Math.max(1, Math.round(span / day));
   const policyKey = (report: ReportInfo) =>
     [report.p, report.sp, report.np, report.pct, report.adkim, report.aspf, report.testing].join(
       '|',
@@ -374,19 +385,25 @@ function facts(
     messages,
     aligned,
     explained,
-    groups: groups(lines, { domain, adkim: latest.adkim, aspf: latest.aspf }, spanDays),
+    groups: groups(lines, domain),
     dayRows: [...dayRows.values()].sort((a, b) => a.day - b.day),
     addressRows: addressRows.slice(0, shown.addresses),
     addressesTotal: addressRows.length,
-    lines: sortedLines.slice(0, shown.lines),
+    lines: sortedLines.slice(0, linesCap),
     linesTotal: sortedLines.length,
     emptyPeriods: reports.filter((report) => report.end === report.begin).length,
     longPeriods: reports.length - counted.length,
+    ...extra,
+    conflicts: reports.filter((report) => report.conflict !== '').map((report) => report.source),
+    oddMessages: lines.filter((line) => line.odd).reduce((sum, line) => sum + line.count, 0),
+    localMessages: lines
+      .filter((line) => !line.aligned && line.reasons.split(',').includes('local_policy'))
+      .reduce((sum, line) => sum + line.count, 0),
   };
 }
 
-/** Groups everything that was read by the domain of the policy, and counts what became of every file. */
-export function analyze(data: Dataset): Result {
+/** Groups everything that was read by the domain of the policy, for the last `days` days of the reports of each domain (0 is all of them), and counts what became of every file. */
+export function analyze(data: Dataset, days = 0, linesCap: number = shown.lines): Result {
   const reports = new Map<string, ReportInfo[]>();
   for (const report of data.reports) {
     const list = reports.get(report.domain) ?? [];
@@ -399,14 +416,56 @@ export function analyze(data: Dataset): Result {
     list.push(line);
     lines.set(line.domain, list);
   }
+  const middle = (report: ReportInfo) => Math.floor((report.begin + report.end) / 2 / day);
   const domains = [...reports.entries()]
-    .flatMap(([domain, list]) =>
-      list[0] === undefined ? [] : [facts(domain, list[0], list, lines.get(domain) ?? [])],
-    )
+    .flatMap(([domain, all]) => {
+      const shortOnes = all.filter(daily);
+      const newest = (shortOnes.length > 0 ? shortOnes : all).reduce(
+        (most, report) => Math.max(most, report.end),
+        0,
+      );
+      const oldest = (shortOnes.length > 0 ? shortOnes : all).reduce(
+        (least, report) => Math.min(least, report.begin),
+        newest,
+      );
+      const cutoff = days > 0 ? Math.floor(newest / day) - days + 1 : 0;
+      const inWindow = all.filter((report) => middle(report) >= cutoff);
+      const latest = inWindow.reduce<ReportInfo | undefined>(
+        (best, report) => (best === undefined || report.end >= best.end ? report : best),
+        undefined,
+      );
+      if (latest === undefined) {
+        return [];
+      }
+      const mode = `${latest.adkim}${latest.aspf}`;
+      const kept = inWindow.filter((report) => `${report.adkim}${report.aspf}` === mode);
+      const first = kept[0] ?? latest;
+      const modeSince = kept.reduce((least, report) => Math.min(least, report.begin), first.begin);
+      const keptLines = (lines.get(domain) ?? []).filter(
+        (line) => line.day >= cutoff && line.mode === mode,
+      );
+      return [
+        facts(
+          domain,
+          first,
+          kept,
+          keptLines,
+          {
+            window: days,
+            available: Math.max(1, Math.ceil((newest - oldest) / day)),
+            droppedOld: all.length - inWindow.length,
+            droppedMode: inWindow.length - kept.length,
+            modeSince: inWindow.length === kept.length ? 0 : modeSince,
+          },
+          linesCap,
+        ),
+      ];
+    })
     .sort((a, b) => b.messages - a.messages || (a.domain < b.domain ? -1 : 1));
   const count = (status: FileStatus['status']) =>
     data.files.filter((file) => file.status === status).length;
   return {
+    days,
     domains,
     files: data.files,
     failed: count('failed'),
@@ -414,6 +473,16 @@ export function analyze(data: Dataset): Result {
     skipped: count('skipped'),
     read: count('read'),
   };
+}
+
+/** The result for the usual period, and for other periods that the reports are long enough for. */
+export function analyzeViews(data: Dataset): Result[] {
+  const longest = analyze(data, 0);
+  const available = longest.domains.reduce((most, found) => Math.max(most, found.available), 0);
+  const views = [30, 14, 60, 90]
+    .filter((days) => days <= available || days === 30)
+    .map((days) => analyze(data, days, 2000));
+  return [...views.filter((view) => view.days !== 0), longest];
 }
 
 const date = new Intl.DateTimeFormat('en-GB', {
@@ -443,128 +512,13 @@ export function period(begin: number, end: number): string {
     : `${date.format(from)} to ${date.format(to)}`;
 }
 
-function plural(count: number, one: string, many = `${one}s`): string {
+export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString('en')} ${count === 1 ? one : many}`;
 }
 
-function length(seconds: number): string {
+export function length(seconds: number): string {
   const days = seconds / day;
   return days < 1.5
     ? `${Math.max(0, Math.round(seconds / 3600))} hours`
     : `${days >= 10 ? Math.round(days) : Math.round(days * 10) / 10} days`;
-}
-
-export function blocking(facts: Facts, ignored: ReadonlySet<string>): Group[] {
-  const spanDays = Math.max(1, Math.round(facts.span / day));
-  return facts.groups.filter((group) => {
-    if (group.failing === 0 || ignored.has(group.sender)) {
-      return false;
-    }
-    return (
-      group.identity !== 'none' ||
-      group.alignedEver ||
-      (group.failingDays * 2 > spanDays && !spread(group))
-    );
-  });
-}
-
-/** The answer for one domain, from what the reports show. `now` is in seconds, and `unread` is the number of report files that could not be read. */
-export function decide(
-  facts: Facts,
-  now: number,
-  unread: number,
-  ignored: ReadonlySet<string> = new Set(),
-): Answer {
-  const reasons: string[] = [];
-  const notes: string[] = [];
-  const stopping = blocking(facts, ignored);
-  const covered = `${period(facts.begin, facts.end)}, ${plural(facts.reports.length, 'report')} from ${plural(facts.receivers.length, 'receiver')}, ${plural(facts.messages, 'message')}`;
-  if (facts.span + tolerance < needs.days * day) {
-    reasons.push(`The reports cover ${length(facts.span)} and ${needs.days} days are needed`);
-  }
-  if (facts.gaps.length > 0) {
-    const biggest = [...facts.gaps].sort((a, b) => b.to - b.from - (a.to - a.from))[0];
-    reasons.push(
-      `${plural(facts.gaps.length, 'gap')} without any report${biggest === undefined ? '' : `, the longest ${length(biggest.to - biggest.from)} after ${period(biggest.from - 1, biggest.from)}`}`,
-    );
-  }
-  if (facts.messages < needs.messages) {
-    reasons.push(
-      `Only ${plural(facts.messages, 'message')} are in the reports and ${needs.messages} are needed`,
-    );
-  }
-  const regular = facts.receivers.filter((receiver) => receiver.covered * 2 >= facts.span).length;
-  if (regular < needs.receivers) {
-    reasons.push(
-      `${plural(regular, 'receiver')} reported for at least half of the period and ${needs.receivers} are needed`,
-    );
-  }
-  if (unread > 0) {
-    reasons.push(`${plural(unread, 'file')} that should hold reports could not be read`);
-  }
-  if (now - facts.end > needs.age * day) {
-    reasons.push(`The newest report ends ${Math.floor((now - facts.end) / day)} days ago`);
-  }
-  if (stopping.length > 0) {
-    reasons.push(
-      `${plural(stopping.length, 'sender')} ${stopping.length === 1 ? 'fails' : 'fail'}: ${stopping
-        .slice(0, 5)
-        .map((group) => group.sender)
-        .join(', ')}${stopping.length > 5 ? ' and more' : ''}`,
-    );
-  }
-  const left = facts.groups.filter(
-    (group) => group.failing > 0 && !stopping.includes(group) && !ignored.has(group.sender),
-  );
-  if (left.length > 0) {
-    notes.push(
-      `Failing and not counted, because nothing passes, and the mail is spread over many addresses or seen on few days: ${plural(left.length, 'sender')}, ${plural(
-        left.reduce((sum, group) => sum + group.failing, 0),
-        'message',
-      )}. If one of them is yours it has to be fixed first`,
-    );
-  }
-  if (ignored.size > 0) {
-    notes.push(`Left out because you said they are not yours: ${[...ignored].join(', ')}`);
-  }
-  if (facts.explained > 0) {
-    notes.push(
-      `${plural(facts.explained, 'message')} failed with a reason that receivers name, such as a mailing list or a forwarder`,
-    );
-  }
-  notes.push(
-    'Not in these reports: receivers that send none, and mail that is sent less often than the period covers',
-  );
-  notes.push('A report is what a receiver says. Anybody can send one');
-  if (facts.policyChanged) {
-    notes.push('The policy changed during the period, the newest is shown');
-  }
-  if (facts.longPeriods > 0) {
-    notes.push(
-      `${plural(facts.longPeriods, 'report')} ${facts.longPeriods === 1 ? 'covers' : 'cover'} more than two days, so they do not count as time covered, and the days in the table are rough`,
-    );
-  }
-  if (facts.emptyPeriods > 0) {
-    notes.push(
-      `${plural(facts.emptyPeriods, 'report')} ${facts.emptyPeriods === 1 ? 'states' : 'state'} a period of no length, and add nothing to the time covered`,
-    );
-  }
-  if (facts.testing === 'y') {
-    notes.push('The record is in testing mode (t=y)');
-  }
-  const refusedGroups = facts.groups.filter((group) => group.failing > 0);
-  const refused = refusedGroups.reduce((sum, group) => sum + group.failing, 0);
-  notes.unshift(
-    refusedGroups.length === 0
-      ? 'No sender with refused mail in these reports. This is not a yes: see below what the reports cannot show'
-      : `Would be refused: ${refusedGroups
-          .slice(0, 8)
-          .map((group) => `${group.sender} (${group.failing.toLocaleString('en')})`)
-          .join(
-            ', ',
-          )}${refusedGroups.length > 8 ? ' and more' : ''}. Only you know which of these are yours`,
-  );
-  const clear = reasons.length === 0;
-  const title = `${facts.p === 'reject' ? 'p=reject is already set. ' : ''}${plural(refused, 'message')} of ${facts.messages.toLocaleString('en')} in these reports would be refused`;
-  return { clear, title, covered, reasons, notes };
 }
